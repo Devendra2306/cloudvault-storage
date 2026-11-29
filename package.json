@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "build": "npm run prisma:generate && npm run build --prefix cloudvault/frontend",
+    "build": "npm run prisma:generate && node -e \"if(require('fs').existsSync('cloudvault/frontend/node_modules')) require('child_process').execSync('npm run build --prefix cloudvault/frontend',{stdio:'inherit'})\"",
     "dev:frontend": "npm run dev --prefix cloudvault/frontend",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
