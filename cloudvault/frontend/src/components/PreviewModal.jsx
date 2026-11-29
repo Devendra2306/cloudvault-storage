@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { downloadFileWithProgress } from "../lib/api.js";
 import { previewKind } from "../lib/fileTypes.js";
 import CommentsPanel from "./CommentsPanel.jsx";
@@ -30,6 +30,72 @@ export default function PreviewModal({ file, token, onClose, customFetchBlob }) 
   const [fullscreen, setFullscreen] = useState(false);
   const [showComments, setShowComments] = useState(false);
   const kind = previewKind(file.mimeType);
+
+  // ── Panning state ──
+  const [panX, setPanX] = useState(0);
+  const [panY, setPanY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+  const imageContainerRef = useRef(null);
+
+  // Reset pan when zoom returns to 1
+  const handleSetZoom = useCallback((updater) => {
+    setZoom((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      if (next <= 1) {
+        setPanX(0);
+        setPanY(0);
+      }
+      return next;
+    });
+  }, []);
+
+  // ── Mouse handlers for drag-to-pan ──
+  const handleMouseDown = useCallback((e) => {
+    if (zoom <= 1) return;           // no panning needed at 1× or below
+    if (e.button !== 0) return;      // left-click only
+    e.preventDefault();
+    setIsDragging(true);
+    dragStartRef.current = { x: e.clientX, y: e.clientY, panX, panY };
+  }, [zoom, panX, panY]);
+
+  const handleMouseMove = useCallback((e) => {
+    if (!isDragging) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    setPanX(dragStartRef.current.panX + dx);
+    setPanY(dragStartRef.current.panY + dy);
+  }, [isDragging]);
+
+  const handleMouseUp = useCallback(() => {
+    setIsDragging(false);
+  }, []);
+
+  // Attach move/up to window so dragging works even when cursor leaves the image
+  useEffect(() => {
+    if (!isDragging) return;
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [isDragging, handleMouseMove, handleMouseUp]);
+
+  // ── Scroll-to-zoom ──
+  const handleWheel = useCallback((e) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -0.15 : 0.15;
+    handleSetZoom((z) => Math.min(4, Math.max(0.25, z + delta)));
+  }, [handleSetZoom]);
+
+  // ── Double-click to reset ──
+  const handleDoubleClick = useCallback(() => {
+    setZoom(1);
+    setPanX(0);
+    setPanY(0);
+    setRotation(0);
+  }, []);
 
   useEffect(() => {
     let objectUrl = null;
@@ -113,17 +179,36 @@ export default function PreviewModal({ file, token, onClose, customFetchBlob }) 
     }
     if (kind === "image" && url) {
       return (
-        <img
-          src={url}
-          alt={file.name}
+        <div
+          ref={imageContainerRef}
+          onMouseDown={handleMouseDown}
+          onWheel={handleWheel}
+          onDoubleClick={handleDoubleClick}
           style={{
-            maxWidth: fullscreen ? "96vw" : "80vw",
-            maxHeight: fullscreen ? "90vh" : "70vh",
-            borderRadius: 12,
-            transform: `scale(${zoom}) rotate(${rotation}deg)`,
-            transition: "transform .2s ease",
+            overflow: "hidden",
+            cursor: zoom > 1 ? (isDragging ? "grabbing" : "grab") : "default",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: "100%",
+            height: "100%",
+            userSelect: "none",
           }}
-        />
+        >
+          <img
+            src={url}
+            alt={file.name}
+            draggable={false}
+            style={{
+              maxWidth: fullscreen ? "96vw" : "80vw",
+              maxHeight: fullscreen ? "90vh" : "70vh",
+              borderRadius: 12,
+              transform: `translate(${panX}px, ${panY}px) scale(${zoom}) rotate(${rotation}deg)`,
+              transition: isDragging ? "none" : "transform .2s ease",
+              pointerEvents: "none",
+            }}
+          />
+        </div>
       );
     }
     if (kind === "pdf" && url) {
@@ -205,8 +290,9 @@ export default function PreviewModal({ file, token, onClose, customFetchBlob }) 
           </div>
           {kind === "image" && (
             <div style={{ display: "flex", gap: 6 }}>
-              {toolbarBtn("−", () => setZoom((z) => Math.max(0.25, z - 0.25)))}
-              {toolbarBtn("+", () => setZoom((z) => Math.min(4, z + 0.25)))}
+              {toolbarBtn("−", () => handleSetZoom((z) => Math.max(0.25, z - 0.25)))}
+              {toolbarBtn(`${Math.round(zoom * 100)}%`, () => { handleSetZoom(1); setPanX(0); setPanY(0); })}
+              {toolbarBtn("+", () => handleSetZoom((z) => Math.min(4, z + 0.25)))}
               {toolbarBtn("↻", () => setRotation((r) => (r + 90) % 360))}
               {toolbarBtn(fullscreen ? "⊡" : "⛶", () => setFullscreen((f) => !f))}
             </div>

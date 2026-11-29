@@ -1,12 +1,9 @@
 const prisma = require('../config/database');
-const { s3, printS3, BUCKET, PRINT_BUCKET } = require('../config/s3');
-const { Upload } = require('@aws-sdk/lib-storage');
-const { GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { uploadFromPath, servePrintFile, deletePrintStoredFile } = require('../config/storage');
 const { v4: uuidv4 } = require('uuid');
 const path = require('path');
 const fs = require('fs');
 const sanitize = require('sanitize-filename');
-
 const crypto = require('crypto');
 
 // Helper to generate an 8-character alphanumeric code
@@ -21,9 +18,9 @@ const generateCode = async () => {
   return code;
 };
 
-// Upload files to S3 and create PrintJob + PrintFiles
+// Upload files to Cloudinary and create PrintJob + PrintFiles
 const uploadPrintJob = async (req, res, next) => {
-  const uploadedS3Keys = [];
+  const uploadedFiles = [];
   try {
     if (!req.files || req.files.length === 0) {
       return res.status(400).json({ success: false, error: 'No files uploaded' });
@@ -44,26 +41,15 @@ const uploadPrintJob = async (req, res, next) => {
 
     const filePromises = req.files.map(async (file) => {
       const sanitizedName = sanitize(file.originalname);
-      const ext = path.extname(sanitizedName);
-      const s3Key = `print-queue/${uuidv4()}${ext}`;
 
-      // Upload to S3
-      const uploader = new Upload({
-        client: printS3,
-        params: {
-          Bucket: PRINT_BUCKET,
-          Key: s3Key,
-          Body: fs.createReadStream(file.path),
-          ContentType: file.mimetype,
-          Metadata: {
-            originalName: sanitizedName,
-            type: 'print-job',
-          },
-        },
+      const uploaded = await uploadFromPath(file.path, {
+        originalName: sanitizedName,
+        mimeType: file.mimetype,
+        folder: 'print-queue',
+        isPrint: true,
       });
 
-      await uploader.done();
-      uploadedS3Keys.push(s3Key);
+      uploadedFiles.push({ s3Key: uploaded.key, mimeType: file.mimetype });
 
       return prisma.printFile.create({
         data: {
@@ -71,7 +57,7 @@ const uploadPrintJob = async (req, res, next) => {
           fileName: sanitizedName,
           fileSize: file.size,
           mimeType: file.mimetype,
-          s3Key,
+          s3Key: uploaded.key,
         },
       });
     });
@@ -93,12 +79,12 @@ const uploadPrintJob = async (req, res, next) => {
     });
   } catch (error) {
     console.error('Print upload error:', error);
-    // Cleanup orphaned S3 objects
-    for (const key of uploadedS3Keys) {
+    // Cleanup orphaned print objects
+    for (const item of uploadedFiles) {
       try {
-        await printS3.send(new DeleteObjectCommand({ Bucket: PRINT_BUCKET, Key: key }));
+        await deletePrintStoredFile(item);
       } catch (err) {
-        console.error('Failed to cleanup orphaned S3 print file:', key, err);
+        console.error('Failed to cleanup orphaned print file:', item.s3Key, err);
       }
     }
     next(error);
@@ -108,7 +94,7 @@ const uploadPrintJob = async (req, res, next) => {
       for (const file of req.files) {
         if (file.path) {
           fs.unlink(file.path, (err) => {
-            if (err) console.error('Failed to cleanup temp print file:', err);
+            if (err && err.code !== 'ENOENT') console.error('Failed to cleanup temp print file:', err);
           });
         }
       }
@@ -228,40 +214,16 @@ const downloadPrintJob = async (req, res, next) => {
       return res.status(404).json({ success: false, error: 'File not found or expired' });
     }
 
-    const bucket = printFile.isDriveRef ? BUCKET : PRINT_BUCKET;
-    const client = printFile.isDriveRef ? s3 : printS3;
-    const command = new GetObjectCommand({
-      Bucket: bucket,
-      Key: printFile.s3Key,
-    });
-
-    const s3Item = await client.send(command);
-
-    if (preview === 'true') {
-      res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(printFile.fileName)}"`);
-    } else {
-      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(printFile.fileName)}"`);
-    }
-
-    if (printFile.mimeType) {
-      res.setHeader('Content-Type', printFile.mimeType);
-    }
-
-    res.setHeader('Content-Length', printFile.fileSize.toString());
-
-    // Update download count if not previewing
     if (preview !== 'true') {
+      // Update download count if not previewing
       await prisma.printFile.update({
         where: { id: printFile.id },
         data: { downloads: { increment: 1 } }
       });
     }
 
-    s3Item.Body.pipe(res);
+    return servePrintFile(res, printFile, preview === 'true');
   } catch (error) {
-    if (error.name === 'NoSuchKey') {
-      return res.status(404).json({ success: false, error: 'File not found on storage' });
-    }
     next(error);
   }
 };
@@ -277,9 +239,9 @@ const deletePrintJob = async (req, res, next) => {
       if (!printFile || printFile.job.code !== code) {
         return res.status(404).json({ success: false, error: 'File not found' });
       }
-      // Only delete from S3 if it's NOT a Drive reference
+      // Only delete from storage if it's NOT a Drive reference
       if (!printFile.isDriveRef) {
-        await printS3.send(new DeleteObjectCommand({ Bucket: PRINT_BUCKET, Key: printFile.s3Key }));
+        await deletePrintStoredFile(printFile).catch(console.error);
       }
       await prisma.printFile.delete({ where: { id: fileId } });
       return res.json({ success: true, message: 'File deleted successfully' });
@@ -290,9 +252,9 @@ const deletePrintJob = async (req, res, next) => {
     if (!printJob) return res.status(404).json({ success: false, error: 'Code not found' });
 
     for (const f of printJob.files) {
-      // Only delete from S3 if it's NOT a Drive reference
+      // Only delete from storage if it's NOT a Drive reference
       if (!f.isDriveRef) {
-        await printS3.send(new DeleteObjectCommand({ Bucket: PRINT_BUCKET, Key: f.s3Key }));
+        await deletePrintStoredFile(f).catch(console.error);
       }
     }
     await prisma.printJob.delete({ where: { id: printJob.id } });
@@ -314,9 +276,9 @@ const cleanupExpiredJobs = async () => {
     for (const job of expiredJobs) {
       try {
         for (const f of job.files) {
-          // Only delete from S3 if it's NOT a Drive reference
+          // Only delete from storage if it's NOT a Drive reference
           if (!f.isDriveRef) {
-            await printS3.send(new DeleteObjectCommand({ Bucket: PRINT_BUCKET, Key: f.s3Key }));
+            await deletePrintStoredFile(f).catch(console.error);
           }
         }
         await prisma.printJob.delete({ where: { id: job.id } });
@@ -337,4 +299,3 @@ module.exports = {
   deletePrintJob,
   cleanupExpiredJobs
 };
-

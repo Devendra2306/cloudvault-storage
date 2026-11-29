@@ -1,5 +1,6 @@
 const prisma = require('../config/database');
 const { NotFoundError, ForbiddenError } = require('../middleware/errorHandler');
+const { deleteStoredFile } = require('../config/storage');
 
 /**
  * List trashed items
@@ -85,7 +86,7 @@ const emptyTrash = async (req, res, next) => {
     const [trashedFiles, trashedFolders] = await Promise.all([
       prisma.file.findMany({
         where: { userId, trashedAt: { not: null } },
-        select: { id: true, s3Key: true },
+        select: { id: true, s3Key: true, s3Bucket: true, mimeType: true },
       }),
       prisma.folder.findMany({
         where: { userId, deletedAt: { not: null } },
@@ -93,17 +94,14 @@ const emptyTrash = async (req, res, next) => {
       }),
     ]);
 
-    // Delete files from S3 and database
-    const { deleteFile: deleteS3File } = require('../config/s3');
-    
-    // Batch S3 deletes to prevent overwhelming the connection pool
+    // Delete files from active storage provider (Cloudinary or S3) and database
     const batchSize = 10;
     for (let i = 0; i < trashedFiles.length; i += batchSize) {
       const batch = trashedFiles.slice(i, i + batchSize);
       await Promise.all(
         batch.map((file) => 
-          deleteS3File(file.s3Key).catch((s3Error) => {
-            console.error(`Failed to delete file from S3: ${file.s3Key}`, s3Error);
+          deleteStoredFile(file).catch((storageError) => {
+            console.error(`Failed to delete file from storage: ${file.s3Key}`, storageError);
           })
         )
       );

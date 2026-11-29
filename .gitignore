@@ -69,3 +69,4 @@ cloudvault-storage/
 
 # Generated Prisma
 /src/generated/prisma
+.neon

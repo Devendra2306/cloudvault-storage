@@ -1,12 +1,10 @@
 const { v4: uuidv4 } = require('uuid');
-const { GetObjectCommand } = require('@aws-sdk/client-s3');
-const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const bcrypt = require('bcryptjs');
 const prisma = require('../config/database');
 const { NotFoundError, ForbiddenError, ValidationError } = require('../middleware/errorHandler');
 const { sendShareInvitationEmail } = require('../config/email');
 const { createNotification, logActivity } = require('../services/userAccount');
-const { getObjectStream } = require('../config/s3');
+const { serveDownload, servePreview } = require('../config/storage');
 
 const frontendUrl = () => process.env.APP_URL || 'https://www.cloudvault.co.in';
 const shareUrlFor = (token) => `${frontendUrl()}/share/${token}`;
@@ -396,7 +394,7 @@ const accessSharedFile = async (req, res, next) => {
 };
 
 /**
- * Download shared file (public endpoint) — streams file bytes from S3
+ * Download shared file (public endpoint) — redirects to Cloudinary attachment
  */
 const downloadSharedFile = async (req, res, next) => {
   try {
@@ -424,29 +422,20 @@ const downloadSharedFile = async (req, res, next) => {
       return res.status(403).json({ success: false, error: 'Download not permitted', message: 'This share link only allows viewing.' });
     }
 
-    const s3Object = await getObjectStream(share.file.s3Key);
-    const contentType = share.file.mimeType || s3Object.ContentType || 'application/octet-stream';
-    const safeName = (share.file.name || 'download').replace(/[^\w.\- ()\[\]]/g, '_');
-
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(share.file.name || 'download')}`);
-    if (s3Object.ContentLength != null) res.setHeader('Content-Length', String(s3Object.ContentLength));
-    res.setHeader('Cache-Control', 'private, max-age=3600');
-
     // Fire-and-forget analytics
     Promise.all([
       prisma.file.update({ where: { id: share.file.id }, data: { downloadCount: { increment: 1 }, lastAccessedAt: new Date() } }),
       logActivity(share.sharedBy, 'shared_file_downloaded', 'file', share.file.id, share.file.name, req),
     ]).catch(() => {});
 
-    s3Object.Body.pipe(res);
+    return serveDownload(res, share.file, share.file.name);
   } catch (error) {
     next(error);
   }
 };
 
 /**
- * Preview/stream shared file (public endpoint) — streams file bytes inline
+ * Preview shared file (public endpoint) — redirects to Cloudinary preview
  */
 const previewSharedFile = async (req, res, next) => {
   try {
@@ -468,16 +457,7 @@ const previewSharedFile = async (req, res, next) => {
       if (!isMatch) return res.status(403).json({ success: false, error: 'Invalid password' });
     }
 
-    const s3Object = await getObjectStream(share.file.s3Key);
-    const contentType = share.file.mimeType || s3Object.ContentType || 'application/octet-stream';
-    const safeName = (share.file.name || 'file').replace(/[^\w.\- ()\[\]]/g, '_');
-
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
-    if (s3Object.ContentLength != null) res.setHeader('Content-Length', String(s3Object.ContentLength));
-    res.setHeader('Cache-Control', 'private, max-age=1800');
-
-    s3Object.Body.pipe(res);
+    return servePreview(res, share.file);
   } catch (error) {
     next(error);
   }

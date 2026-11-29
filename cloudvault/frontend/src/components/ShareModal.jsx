@@ -216,7 +216,7 @@ export default function ShareModal({ file, onShare, onCancel }) {
                   <div style={{ display: "inline-flex", background: "#fff", padding: 24, borderRadius: 24, border: "1px solid var(--border)", marginBottom: 24, boxShadow: "var(--shadow)" }}>
                     <QRCodeSVG value={resultUrl} size={220} level="H" includeMargin={false} />
                   </div>
-                  <p style={{ color: "var(--text-muted)", fontSize: 14, margin: 0, maxWidth: 300, margin: "0 auto" }}>Scan this code to instantly open the shared file on your mobile device.</p>
+                  <p style={{ color: "var(--text-muted)", fontSize: 14, maxWidth: 300, margin: "0 auto" }}>Scan this code to instantly open the shared file on your mobile device.</p>
                 </div>
               )}
             </div>
@@ -253,17 +253,17 @@ export default function ShareModal({ file, onShare, onCancel }) {
                 
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
                   <div>
-                    <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Lock size={14} /> Password</label>
+                    <label style={{ display: "flex", fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8, alignItems: "center", gap: 6 }}><Lock size={14} /> Password</label>
                     <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Optional" className="input-field" autoComplete="new-password" />
                   </div>
                   <div>
-                    <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Eye size={14} /> View Limit</label>
+                    <label style={{ display: "flex", fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8, alignItems: "center", gap: 6 }}><Eye size={14} /> View Limit</label>
                     <input type="number" min="1" value={maxViews} onChange={(e) => setMaxViews(e.target.value)} placeholder="Unlimited" className="input-field" />
                   </div>
                 </div>
 
                 <div>
-                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Clock size={14} /> Expiration Date</label>
+                  <label style={{ display: "flex", fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8, alignItems: "center", gap: 6 }}><Clock size={14} /> Expiration Date</label>
                   <input type="datetime-local" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} className="input-field" />
                 </div>
               </div>

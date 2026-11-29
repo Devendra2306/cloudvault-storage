@@ -1,5 +1,5 @@
 const prisma = require('../config/database');
-const { getSignedFileUrl, getObjectStream, deleteFile: deleteS3File } = require('../config/s3');
+const { getDownloadUrlForFile, serveDownload, servePreview, deleteStoredFile } = require('../config/storage');
 const { resolveMimeType } = require('../utils/mime');
 const { normalizeTags, parseTagsField } = require('../utils/tags');
 const { NotFoundError, ValidationError, ForbiddenError, QuotaExceededError } = require('../middleware/errorHandler');
@@ -88,14 +88,14 @@ const uploadFile = async (req, res, next) => {
       }),
     ]);
 
-    // Generate signed URL in parallel with fetching updated user
+    // Generate file URL in parallel with fetching updated user
     const [signedUrl, updatedUser] = await Promise.all([
-      getSignedFileUrl(newFile.s3Key),
+      getDownloadUrlForFile(newFile),
       prisma.user.findUnique({ where: { id: userId } }),
     ]);
 
     if (!signedUrl) {
-      throw new Error('Failed to generate signed URL for file access');
+      throw new Error('Failed to generate file URL for access');
     }
 
     // Send response immediately — don't wait for notifications
@@ -139,15 +139,13 @@ const uploadFile = async (req, res, next) => {
   } catch (error) {
     console.error('UPLOAD ERROR:', error.name, '-', error.message);
     
-    // Cleanup orphaned S3 object if it was uploaded but DB failed
+    // Cleanup orphaned object if it was uploaded but DB failed
     if (req.file && req.file.key) {
       try {
-        const { s3, BUCKET } = require('../config/s3');
-        const { DeleteObjectCommand } = require('@aws-sdk/client-s3');
-        await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: req.file.key }));
-        console.log('Cleaned up orphaned S3 file:', req.file.key);
-      } catch (s3Error) {
-        console.error('Failed to cleanup orphaned S3 file:', req.file.key, s3Error);
+        await deleteStoredFile({ s3Key: req.file.key, s3Bucket: req.file.bucket, mimeType: req.file.mimetype });
+        console.log('Cleaned up orphaned file:', req.file.key);
+      } catch (storageError) {
+        console.error('Failed to cleanup orphaned file:', req.file.key, storageError);
       }
     }
 
@@ -351,7 +349,7 @@ const getFile = async (req, res, next) => {
 };
 
 /**
- * Stream file bytes (download) with correct Content-Type and filename
+ * Stream file bytes (download) - redirects to Cloudinary attachment
  */
 const downloadFile = async (req, res, next) => {
   try {
@@ -364,19 +362,6 @@ const downloadFile = async (req, res, next) => {
       throw new ForbiddenError('You do not have permission to download this file');
     }
 
-    const s3Object = await getObjectStream(file.s3Key);
-    const contentType = file.mimeType || s3Object.ContentType || 'application/octet-stream';
-
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `attachment; ${encodeFilename(file.name)}`);
-    if (s3Object.ContentLength != null) {
-      res.setHeader('Content-Length', String(s3Object.ContentLength));
-    }
-    res.setHeader('Cache-Control', 'private, max-age=3600');
-
-    // Start streaming immediately — fire-and-forget analytics
-    s3Object.Body.pipe(res);
-
     // Non-blocking analytics
     const bgTasks = [
       prisma.file.update({ where: { id }, data: { downloadCount: { increment: 1 }, lastAccessedAt: new Date() } }),
@@ -386,13 +371,15 @@ const downloadFile = async (req, res, next) => {
       bgTasks.push(createNotification(file.userId, 'shared_file_downloaded', 'Shared file downloaded', `"${file.name}" was downloaded.`, { fileId: id, downloadedBy: userId }));
     }
     Promise.all(bgTasks).catch((err) => console.error('Download analytics error:', err.message));
+
+    return serveDownload(res, file, file.name);
   } catch (error) {
     next(error);
   }
 };
 
 /**
- * Stream file for inline preview
+ * Stream file for inline preview - redirects to Cloudinary preview
  */
 const previewFile = async (req, res, next) => {
   try {
@@ -405,30 +392,19 @@ const previewFile = async (req, res, next) => {
       throw new ForbiddenError('You do not have permission to preview this file');
     }
 
-    const s3Object = await getObjectStream(file.s3Key);
-    const contentType = file.mimeType || s3Object.ContentType || 'application/octet-stream';
-
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `inline; ${encodeFilename(file.name)}`);
-    if (s3Object.ContentLength != null) {
-      res.setHeader('Content-Length', String(s3Object.ContentLength));
-    }
-    res.setHeader('Cache-Control', 'private, max-age=1800');
-
-    // Start streaming immediately — fire-and-forget analytics
-    s3Object.Body.pipe(res);
-
     Promise.all([
       prisma.file.update({ where: { id }, data: { viewCount: { increment: 1 }, lastAccessedAt: new Date() } }),
       logActivity(userId, 'file_previewed', 'file', id, file.name, req),
     ]).catch((err) => console.error('Preview analytics error:', err.message));
+
+    return servePreview(res, file);
   } catch (error) {
     next(error);
   }
 };
 
 /**
- * Get signed download URL (for direct S3 access / sharing)
+ * Get download URL (for direct Cloudinary access / sharing)
  */
 const getDownloadUrl = async (req, res, next) => {
   try {
@@ -468,11 +444,7 @@ const getDownloadUrl = async (req, res, next) => {
       throw new ValidationError('Expires cannot exceed 24 hours');
     }
 
-    const disposition = `attachment; ${encodeFilename(file.name)}`;
-    const downloadUrl = await getSignedFileUrl(file.s3Key, expiresIn, {
-      responseContentType: file.mimeType || undefined,
-      responseContentDisposition: disposition,
-    });
+    const downloadUrl = await getDownloadUrlForFile(file, expiresIn);
 
     // Fire-and-forget: increment download count + log
     Promise.all([
@@ -834,12 +806,12 @@ const permanentDeleteFile = async (req, res, next) => {
       throw new ForbiddenError('You do not have permission to delete this file');
     }
 
-    // Delete from S3
+    // Delete from storage provider (Cloudinary or S3)
     try {
-      await deleteS3File(file.s3Key);
-    } catch (s3Error) {
-      console.error('S3 deletion error:', s3Error);
-      // Continue with database deletion even if S3 fails
+      await deleteStoredFile(file);
+    } catch (storageError) {
+      console.error('Storage deletion error:', storageError);
+      // Continue with database deletion even if storage fails
     }
 
     // Delete from database
