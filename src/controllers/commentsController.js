@@ -1,22 +1,13 @@
 const prisma = require('../config/database');
+const { canAccessFile } = require('../services/fileAccess');
 
 const getComments = async (req, res, next) => {
   try {
     const { fileId } = req.params;
     
     // Check if user has access to file
-    const file = await prisma.file.findFirst({
-      where: {
-        id: fileId,
-        OR: [
-          { userId: req.user.id },
-          { shares: { some: { sharedWith: req.user.id } } },
-          { isPublic: true }
-        ]
-      }
-    });
-
-    if (!file) {
+    const file = await prisma.file.findUnique({ where: { id: fileId } });
+    if (!file || !(await canAccessFile(file, req.user.id))) {
       return res.status(404).json({ success: false, error: 'File not found or access denied' });
     }
 
@@ -46,17 +37,8 @@ const addComment = async (req, res, next) => {
     const trimmedContent = content.trim().slice(0, 2000);
 
     // Check access
-    const file = await prisma.file.findFirst({
-      where: {
-        id: fileId,
-        OR: [
-          { userId: req.user.id },
-          { shares: { some: { sharedWith: req.user.id } } }
-        ]
-      }
-    });
-
-    if (!file) {
+    const file = await prisma.file.findUnique({ where: { id: fileId } });
+    if (!file || !(await canAccessFile(file, req.user.id))) {
       return res.status(404).json({ success: false, error: 'File not found or access denied' });
     }
 

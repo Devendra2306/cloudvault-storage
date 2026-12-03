@@ -28,9 +28,8 @@ function buildSystemPrompt(userContext) {
 ## About CloudVault
 - CloudVault is a secure cloud storage service (like Google Drive / Dropbox)
 - Users can upload files, create folders, share files with links, use a "Quick Print" kiosk feature, manage trash, and view storage usage
-- Plans: Free (5 GB), Pro (100 GB), Premium (1 TB), Team (2 TB)
+- Free includes 5 GB. Paid tiers and storage add-ons are coming soon.
 - The domain is cloudvault.co.in
-- Files are encrypted with AES-256 at rest and TLS 1.3 in transit
 
 ## Current User Context
 - Name: ${userContext.name || 'Unknown'}
@@ -168,7 +167,7 @@ function getSmartFallback(message, ctx) {
 
   // Print feature
   if (msg.includes('print') || msg.includes('kiosk')) {
-    return "🖨️ **Quick Print feature:**\n1. Select a file → click **Print Code**\n2. A temporary 4-digit code is generated\n3. Go to any print kiosk at `print.cloudvault.co.in`\n4. Enter the code to download and print\n\nCodes auto-expire after 24 hours for security.";
+    return "🖨️ **Quick Print feature:**\n1. Select a file → click **Print Code**\n2. A temporary 8-character print code is generated\n3. Go to any print kiosk at `print.cloudvault.co.in`\n4. Enter the code to download and print\n\nCodes auto-expire after 24 hours for security.";
   }
 
   // Trash / delete
@@ -183,7 +182,7 @@ function getSmartFallback(message, ctx) {
 
   // Security
   if (msg.includes('security') || msg.includes('encrypt') || msg.includes('safe') || msg.includes('protect')) {
-    return "🛡️ **CloudVault Security:**\n- **AES-256** encryption at rest\n- **TLS 1.3** encryption in transit\n- **Password-protected** share links\n- **Activity audit logs** for all actions\n- **Rate limiting** against brute force\n- Two-factor authentication support\n\nYour data is private by default.";
+    return "🛡️ **CloudVault Security:**\n- **Password-protected** share links\n- **Activity audit logs** for all actions\n- **Rate limiting** against brute force";
   }
 
   // Greeting

@@ -1,33 +1,13 @@
 import { PLANS, STORAGE_ADDONS } from "../lib/plans.js";
 
-export default function BillingPage({ account, api, onBack, notify, onUpdated }) {
-  const changePlan = async (planId) => {
-    try {
-      await api("/billing/plan", { method: "POST", body: JSON.stringify({ planId }) });
-      notify(`Switched to ${planId}`, "success");
-      onUpdated();
-    } catch (e) {
-      notify(e.message, "error");
-    }
-  };
-
-  const buyStorage = async (addonId) => {
-    try {
-      await api("/billing/storage", { method: "POST", body: JSON.stringify({ addonId }) });
-      notify("Storage add-on applied", "success");
-      onUpdated();
-    } catch (e) {
-      notify(e.message, "error");
-    }
-  };
-
+export default function BillingPage({ account, onBack }) {
   return (
     <div style={{ maxWidth: 900 }}>
       <button type="button" onClick={onBack} className="page-back-btn">← Back</button>
       <h1 style={title}>Billing & plans</h1>
       {account?.onTrial && (
         <p style={{ color: "var(--accent-amber)", marginBottom: 20, fontSize: 14 }}>
-          Pro trial active — {account.trialDaysLeft} days remaining, then you move to Free unless you upgrade.
+          Pro trial active — {account.trialDaysLeft} days remaining, then your plan moves to Free.
         </p>
       )}
 
@@ -51,15 +31,9 @@ export default function BillingPage({ account, api, onBack, notify, onUpdated })
                 <li key={f} style={{ marginBottom: 4 }}>{f}</li>
               ))}
             </ul>
-            <button
-              type="button"
-              disabled={account?.plan === p.id && !account?.onTrial}
-              onClick={() => changePlan(p.id)}
-              className={account?.plan === p.id && !account?.onTrial ? "btn-secondary" : "btn-primary"}
-              style={{ width: "100%", marginTop: 8 }}
-            >
-              {account?.plan === p.id && !account?.onTrial ? "Current" : "Select"}
-            </button>
+            <p style={{ color: "var(--text-secondary)" }}>
+              {p.id === "free" ? (account?.plan === "free" ? "Current plan" : "Available") : "Coming soon"}
+            </p>
           </div>
         ))}
       </div>
@@ -67,9 +41,9 @@ export default function BillingPage({ account, api, onBack, notify, onUpdated })
       <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Add storage</h2>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
         {STORAGE_ADDONS.map((a) => (
-          <button key={a.id} type="button" onClick={() => buyStorage(a.id)} className="btn-secondary">
+          <span key={a.id} className="btn-secondary">
             {a.label} · {a.price}
-          </button>
+          </span>
         ))}
       </div>
     </div>

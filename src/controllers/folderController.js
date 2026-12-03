@@ -147,7 +147,7 @@ const getFolder = async (req, res, next) => {
       where: { id },
     });
 
-    if (!folder) {
+    if (!folder || folder.deletedAt) {
       throw new NotFoundError('Folder not found');
     }
 
@@ -187,7 +187,12 @@ const getFolder = async (req, res, next) => {
       data: {
         folder,
         files: files.map((file) => ({
-          ...file,
+          ...(folder.userId === userId ? file : {
+            id: file.id,
+            name: file.name,
+            mimeType: file.mimeType,
+            createdAt: file.createdAt,
+          }),
           size: Number(file.size),
         })),
         subfolders,

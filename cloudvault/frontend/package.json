@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "firebase:login": "firebase login",
-    "firebase:deploy": "npm run build && firebase deploy --only hosting"
+    "firebase:deploy": "npm run build && firebase deploy --only hosting",
+    "demo": "node scripts/demo.mjs"
   },
   "dependencies": {
     "@react-pdf-viewer/core": "^3.12.0",
@@ -22,7 +23,8 @@
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-image-crop": "^11.1.2",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",

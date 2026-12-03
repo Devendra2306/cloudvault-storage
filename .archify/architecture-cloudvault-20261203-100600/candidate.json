@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "CloudVault architecture",
+    "output": ".archify/architecture-cloudvault-20261203-100600/cloudvault.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "provider": "github",
+      "url": "https://github.com/Devendra2306/cloudvault-storage.git",
+      "revision": "dc612aecef957bb4174cbf7359ed9d5e55445e78"
+    }
+  },
+  "components": [
+    {
+      "id": "drive", "type": "frontend", "label": "CloudVault Drive", "sublabel": "React and Vite",
+      "pos": [40, 180], "size": [164, 66],
+      "sources": [{ "path": "cloudvault/frontend/src/lib/api.js", "line": 31, "end_line": 44 }]
+    },
+    {
+      "id": "api", "type": "backend", "label": "Express API", "sublabel": "Accounts, files, shares and print jobs",
+      "pos": [385, 180], "size": [214, 66],
+      "sources": [{ "path": "src/app.js", "line": 130, "end_line": 149 }]
+    },
+    {
+      "id": "database", "type": "database", "label": "PostgreSQL", "sublabel": "Accounts and file metadata",
+      "pos": [762, 180], "size": [176, 66],
+      "sources": [{ "path": "prisma/schema.prisma", "line": 8, "end_line": 11 }, { "path": "src/config/database.js", "line": 3, "end_line": 10 }]
+    },
+    {
+      "id": "storage", "type": "cloud", "label": "File storage", "sublabel": "S3 or Cloudinary",
+      "pos": [404, 28], "size": [176, 64],
+      "sources": [{ "path": "src/config/storage.js", "line": 16, "end_line": 31 }, { "path": "src/config/storage.js", "line": 45, "end_line": 92 }]
+    },
+    {
+      "id": "kiosk", "type": "frontend", "label": "Quick Print kiosk", "sublabel": "React and Vite",
+      "pos": [404, 348], "size": [176, 64],
+      "sources": [{ "path": "cloudvault/print/src/lib/api.js", "line": 9, "end_line": 26 }]
+    }
+  ],
+  "connections": [
+    { "id": "drive-requests", "from": "drive", "to": "api", "label": "File and account requests" },
+    { "id": "read-write-state", "from": "api", "to": "database", "label": "Prisma queries" },
+    { "id": "object-io", "from": "api", "to": "storage", "label": "Store and read files" },
+    { "id": "print-requests", "from": "kiosk", "to": "api", "label": "Print-code requests" }
+  ]
+}

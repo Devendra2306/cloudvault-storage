@@ -1,12 +1,12 @@
+const { randomInt, randomUUID: uuidv4 } = require('node:crypto');
 const bcrypt = require('bcryptjs');
-const { v4: uuidv4 } = require('uuid');
 const prisma = require('../config/database');
 const {
   generateAccessToken,
   generateRefreshToken,
   verifyRefreshToken,
 } = require('../config/jwt');
-const { sendVerificationEmail, sendPasswordResetEmail, sendWelcomeEmail, sendOtpEmail, sendPasswordChangedEmail } = require('../config/email');
+const { sendVerificationEmail, sendWelcomeEmail, sendOtpEmail, sendPasswordChangedEmail } = require('../config/email');
 const { verifyFirebaseIdToken } = require('../config/firebase');
 const { isEmailVerificationEnforced } = require('../config/emailPolicy');
 const {
@@ -38,14 +38,18 @@ const logEmailResult = (label, result) => {
 
 const createAuthPayload = async (user, req, rememberMe = true) => {
   const accessToken = generateAccessToken({ userId: user.id });
-  const refreshToken = generateRefreshToken({ userId: user.id });
   const ttlDays = rememberMe ? 30 : 1;
+  const configuredToken = generateRefreshToken({ userId: user.id });
+  const configuredExpiry = verifyRefreshToken(configuredToken).exp * 1000;
+  const requestedExpiry = Date.now() + ttlDays * 24 * 60 * 60 * 1000;
+  const expiresAt = new Date(Math.floor(Math.min(configuredExpiry, requestedExpiry) / 1000) * 1000);
+  const refreshToken = generateRefreshToken({ userId: user.id }, expiresAt);
 
   await prisma.session.create({
     data: {
       userId: user.id,
       refreshToken,
-      expiresAt: new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000),
+      expiresAt,
       ipAddress: req.ip,
       deviceInfo: req.headers['user-agent'],
     },
@@ -97,7 +101,6 @@ const register = async (req, res, next) => {
         authProvider: 'email',
         isVerified: !isEmailVerificationEnforced(),
         ...newUserTrialData(),
-        storageQuota: BigInt(parseInt(process.env.DEFAULT_STORAGE_QUOTA, 10) || 26843545600),
       },
       select: {
         id: true,
@@ -322,16 +325,23 @@ const refreshToken = async (req, res, next) => {
       where: { refreshToken: token },
     });
 
-    if (!session || session.revokedAt || session.expiresAt < new Date()) {
+    const now = new Date();
+    if (!session || session.userId !== decoded.userId || session.revokedAt || session.expiresAt <= now) {
       throw new AuthenticationError('Invalid or expired refresh token');
     }
 
-    // Generate new access token
-    const accessToken = generateAccessToken({ userId: decoded.userId });
+    const expiresAt = new Date(Math.min(session.expiresAt.getTime(), decoded.exp * 1000));
+    const nextRefreshToken = generateRefreshToken({ userId: session.userId }, expiresAt);
+    const rotated = await prisma.session.updateMany({
+      where: { id: session.id, refreshToken: token, revokedAt: null, expiresAt: { gt: now } },
+      data: { refreshToken: nextRefreshToken, expiresAt },
+    });
+    if (!rotated.count) throw new AuthenticationError('Invalid or expired refresh token');
 
+    const accessToken = generateAccessToken({ userId: session.userId });
     res.json({
       success: true,
-      data: { accessToken },
+      data: { accessToken, refreshToken: nextRefreshToken },
     });
   } catch (error) {
     next(error);
@@ -398,7 +408,10 @@ const verifyEmail = async (req, res, next) => {
 /**
  * Generate a 6-digit OTP
  */
-const generateOtp = () => Math.floor(100000 + Math.random() * 900000).toString();
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_COOLDOWN_MS = 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
+const generateOtp = () => String(randomInt(100000, 1000000));
 
 /**
  * Request password reset — sends 6-digit OTP to email
@@ -426,32 +439,42 @@ const forgotPassword = async (req, res, next) => {
       });
     }
 
-    // Invalidate any existing OTPs for this user
-    await prisma.verificationToken.updateMany({
-      where: {
-        userId: user.id,
-        tokenType: 'password_reset_otp',
-        usedAt: null,
-      },
-      data: { usedAt: new Date() },
-    });
-
     const otp = generateOtp();
-    const otpToken = uuidv4(); // unique storage key
+    const hashedOtp = await bcrypt.hash(otp, 10);
+    const issued = await prisma.$transaction(async (tx) => {
+      // Lock the account so concurrent requests cannot issue overlapping challenges.
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
+      const now = new Date();
+      const recent = await tx.verificationToken.findFirst({
+        where: {
+          userId: user.id,
+          tokenType: 'password_reset_otp',
+          createdAt: { gt: new Date(now.getTime() - OTP_COOLDOWN_MS) },
+        },
+      });
+      if (recent) return false;
 
-    await prisma.verificationToken.create({
-      data: {
-        userId: user.id,
-        token: `otp:${otp}:${otpToken}`,
-        tokenType: 'password_reset_otp',
-        expiresAt: new Date(Date.now() + 10 * 60 * 1000), // 10 min
-      },
+      await tx.verificationToken.updateMany({
+        where: { userId: user.id, tokenType: 'password_reset_otp', usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.verificationToken.create({
+        data: {
+          userId: user.id,
+          token: hashedOtp,
+          tokenType: 'password_reset_otp',
+          expiresAt: new Date(now.getTime() + OTP_TTL_MS),
+        },
+      });
+      return true;
     });
 
-    try {
-      await sendOtpEmail(email, user.fullName || email.split('@')[0], otp);
-    } catch (emailError) {
-      console.error('OTP email send failure:', emailError.message);
+    if (issued) {
+      try {
+        await sendOtpEmail(email, user.fullName || email.split('@')[0], otp);
+      } catch (emailError) {
+        console.error('OTP email send failure:', emailError.message);
+      }
     }
 
     res.json({
@@ -474,39 +497,43 @@ const verifyOtp = async (req, res, next) => {
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) throw new ValidationError('Invalid OTP or email');
 
-    // Find matching OTP token
-    const tokens = await prisma.verificationToken.findMany({
+    const now = new Date();
+    const challenge = await prisma.verificationToken.findFirst({
       where: {
         userId: user.id,
         tokenType: 'password_reset_otp',
+        token: { startsWith: '$2' },
         usedAt: null,
+        expiresAt: { gt: now },
       },
       orderBy: { createdAt: 'desc' },
     });
+    if (!challenge) throw new ValidationError('Invalid or expired OTP');
 
-    const matching = tokens.find((t) => {
-      const parts = (t.token || '').split(':');
-      return parts[0] === 'otp' && parts[1] === String(otp).trim();
+    const filter = { id: challenge.id, usedAt: null, expiresAt: { gt: now } };
+    const attempt = await prisma.verificationToken.updateMany({
+      where: { ...filter, attempts: { lt: MAX_OTP_ATTEMPTS } },
+      data: { attempts: { increment: 1 } },
     });
+    if (!attempt.count || !(await bcrypt.compare(String(otp).trim(), challenge.token))) {
+      throw new ValidationError('Invalid or expired OTP');
+    }
 
-    if (!matching) throw new ValidationError('Invalid OTP');
-    if (matching.expiresAt < new Date()) throw new ValidationError('OTP has expired. Please request a new one.');
-
-    // Mark OTP as used
-    await prisma.verificationToken.update({
-      where: { id: matching.id },
-      data: { usedAt: new Date() },
-    });
-
-    // Create a short-lived password reset token (15 min)
     const resetToken = uuidv4();
-    await prisma.verificationToken.create({
-      data: {
-        userId: user.id,
-        token: resetToken,
-        tokenType: 'password_reset',
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-      },
+    await prisma.$transaction(async (tx) => {
+      const consumed = await tx.verificationToken.updateMany({
+        where: { ...filter, expiresAt: { gt: new Date() } },
+        data: { usedAt: new Date() },
+      });
+      if (!consumed.count) throw new ValidationError('Invalid or expired OTP');
+      await tx.verificationToken.create({
+        data: {
+          userId: user.id,
+          token: resetToken,
+          tokenType: 'password_reset',
+          expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+        },
+      });
     });
 
     res.json({
@@ -539,19 +566,22 @@ const resetPassword = async (req, res, next) => {
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
 
-    await prisma.user.update({
-      where: { id: verificationToken.userId },
-      data: { passwordHash },
-    });
+    await prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const consumed = await tx.verificationToken.updateMany({
+        where: { id: verificationToken.id, usedAt: null, expiresAt: { gt: now } },
+        data: { usedAt: now },
+      });
+      if (!consumed.count) throw new ValidationError('Invalid or expired reset token');
 
-    await prisma.verificationToken.update({
-      where: { id: verificationToken.id },
-      data: { usedAt: new Date() },
-    });
-
-    await prisma.session.updateMany({
-      where: { userId: verificationToken.userId },
-      data: { revokedAt: new Date() },
+      await tx.user.update({
+        where: { id: verificationToken.userId },
+        data: { passwordHash },
+      });
+      await tx.session.updateMany({
+        where: { userId: verificationToken.userId },
+        data: { revokedAt: now },
+      });
     });
 
     // Send confirmation email
@@ -574,16 +604,18 @@ const resetPassword = async (req, res, next) => {
  */
 const firebaseAuth = async (req, res, next) => {
   try {
-    const { idToken, email: bodyEmail, fullName: bodyFullName, avatarUrl, provider } = req.body;
+    const { idToken } = req.body;
     if (!idToken) throw new ValidationError('Firebase ID token is required');
 
     const decoded = await verifyFirebaseIdToken(idToken);
-    const email = (decoded.email || bodyEmail || '').toLowerCase();
-    if (!email) throw new ValidationError('Email is required from Firebase account');
+    if (decoded.email_verified !== true || typeof decoded.email !== 'string' || !decoded.email.trim()) {
+      throw new AuthenticationError('A verified Firebase email is required');
+    }
+    const email = decoded.email.trim().toLowerCase();
 
-    const displayName = bodyFullName || decoded.name || email.split('@')[0];
-    const photo = avatarUrl || decoded.picture || null;
-    const authProvider = provider || decoded.firebase?.sign_in_provider?.replace('.com', '') || 'google';
+    const displayName = decoded.name || email.split('@')[0];
+    const photo = decoded.picture || null;
+    const authProvider = decoded.firebase?.sign_in_provider?.replace('.com', '') || 'firebase';
 
     let user = await prisma.user.findUnique({ where: { email } });
     let isNew = false;
@@ -598,9 +630,8 @@ const firebaseAuth = async (req, res, next) => {
           fullName: displayName,
           avatarUrl: photo,
           authProvider,
-          isVerified: decoded.email_verified === true,
+          isVerified: true,
           ...newUserTrialData(),
-          storageQuota: BigInt(parseInt(process.env.DEFAULT_STORAGE_QUOTA, 10) || 26843545600),
         },
       });
     } else if (!user.isActive) {
@@ -614,7 +645,7 @@ const firebaseAuth = async (req, res, next) => {
         authProvider,
         ...(photo ? { avatarUrl: photo } : {}),
         ...(displayName ? { fullName: displayName } : {}),
-        ...(decoded.email_verified ? { isVerified: true } : {}),
+        isVerified: true,
       },
     });
 

@@ -13,7 +13,7 @@ export const PLANS = [
     price: "₹749",
     period: "/mo",
     storage: "100 GB",
-    features: ["Faster uploads", "File version history", "Priority support"],
+    features: ["Planned storage tier"],
     highlight: true,
   },
   {
@@ -22,7 +22,7 @@ export const PLANS = [
     price: "₹1,599",
     period: "/mo",
     storage: "1 TB",
-    features: ["Team sharing", "Advanced analytics", "Custom branding"],
+    features: ["Planned storage tier"],
   },
   {
     id: "team",
@@ -30,7 +30,7 @@ export const PLANS = [
     price: "₹3,999",
     period: "/mo",
     storage: "2 TB",
-    features: ["Shared workspaces", "Admin controls", "SSO ready"],
+    features: ["Planned storage tier"],
   },
 ];
 

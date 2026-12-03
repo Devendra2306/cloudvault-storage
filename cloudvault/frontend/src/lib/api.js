@@ -1,9 +1,25 @@
 import { API } from "./constants.js";
 
-async function refreshAccessToken() {
+let pendingRefresh;
+
+function refreshAccessToken(expiredToken) {
+  if (!pendingRefresh) {
+    const refresh = () => rotateRefreshToken(expiredToken);
+    const task = navigator.locks ? navigator.locks.request("cloudvault-refresh", refresh) : refresh();
+    pendingRefresh = task.finally(() => { pendingRefresh = undefined; });
+  }
+  return pendingRefresh;
+}
+
+async function rotateRefreshToken(expiredToken) {
   const refreshToken = localStorage.getItem("cv_refreshToken") || sessionStorage.getItem("cv_refreshToken");
   if (!refreshToken) return null;
   const storage = localStorage.getItem("cv_refreshToken") ? localStorage : sessionStorage;
+  const currentToken = storage.getItem("cv_token");
+  if (currentToken && currentToken !== expiredToken) {
+    window.dispatchEvent(new CustomEvent("cv-token-refreshed", { detail: { token: currentToken } }));
+    return currentToken;
+  }
   try {
     const res = await fetch(`${API}/auth/refresh`, {
       method: "POST",
@@ -13,7 +29,8 @@ async function refreshAccessToken() {
     if (!res.ok) return null;
     const payload = await res.json();
     const accessToken = payload.data?.accessToken || payload.accessToken;
-    if (!accessToken) return null;
+    if (!accessToken || storage.getItem("cv_refreshToken") !== refreshToken) return null;
+    if (payload.data?.refreshToken) storage.setItem("cv_refreshToken", payload.data.refreshToken);
     storage.setItem("cv_token", accessToken);
     window.dispatchEvent(new CustomEvent("cv-token-refreshed", { detail: { token: accessToken } }));
     return accessToken;
@@ -43,7 +60,7 @@ export const apiFetch = async (path, opts = {}, token, retried = false) => {
   }
 
   if (res.status === 401 && token && !retried) {
-    const newToken = await refreshAccessToken();
+    const newToken = await refreshAccessToken(token);
     if (newToken) return apiFetch(path, opts, newToken, true);
     throw new Error("Session expired. Please log in again.");
   }
@@ -73,11 +90,11 @@ export const apiFetch = async (path, opts = {}, token, retried = false) => {
 export const payloadList = (payload, key) =>
   Array.isArray(payload) ? payload : payload?.[key] || [];
 
-export async function downloadFileWithProgress(fileId, token, { onProgress, disposition = "download" } = {}) {
+export async function downloadFileWithProgress(fileId, token, { onProgress, disposition = "download", signal } = {}) {
   const path = disposition === "preview" ? `/files/${fileId}/preview` : `/files/${fileId}/download`;
   let res;
   try {
-    res = await fetch(`${API}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+    res = await fetch(`${API}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal });
   } catch {
     throw networkError(path);
   }

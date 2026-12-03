@@ -1,3 +1,4 @@
+const { getStorageQuotaBytes } = require('../services/userAccount');
 const prisma = require('../config/database');
 const { NotFoundError } = require('../middleware/errorHandler');
 
@@ -12,7 +13,9 @@ const getStorageUsage = async (req, res, next) => {
       where: { id: userId },
       select: {
         storageUsed: true,
-        storageQuota: true,
+        plan: true,
+        trialEndsAt: true,
+        extraStorageBytes: true,
       },
     });
 
@@ -82,7 +85,7 @@ const getStorageUsage = async (req, res, next) => {
     });
 
     const storageUsed = Number(user.storageUsed || 0);
-    const storageQuota = Number(user.storageQuota || 26843545600);
+    const storageQuota = Number(getStorageQuotaBytes(user));
     const storagePercentage = storageQuota > 0 ? (storageUsed / storageQuota) * 100 : 0;
 
     res.json({

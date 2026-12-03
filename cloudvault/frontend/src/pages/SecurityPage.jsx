@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
+import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import { timeAgo } from "../lib/fileTypes.js";
 
-export default function SecurityPage({ api, account, onBack, notify }) {
+export default function SecurityPage({ api, onBack, notify }) {
   const [sessions, setSessions] = useState([]);
   const [history, setHistory] = useState([]);
-  const [twoFa, setTwoFa] = useState(account?.twoFactorEnabled || false);
   const [loading, setLoading] = useState(true);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -15,24 +16,8 @@ export default function SecurityPage({ api, account, onBack, notify }) {
     ]).finally(() => setLoading(false));
   }, [api]);
 
-  const toggle2fa = async () => {
-    if (twoFa && !window.confirm("Are you sure you want to disable two-factor authentication? This makes your account less secure.")) {
-      return;
-    }
-    try {
-      const next = !twoFa;
-      await api("/account/security/2fa", { method: "POST", body: JSON.stringify({ enabled: next }) });
-      setTwoFa(next);
-      notify(next ? "2FA enabled" : "2FA disabled", "success");
-    } catch (e) {
-      notify(e.message, "error");
-    }
-  };
-
   const revokeAll = async () => {
-    if (!window.confirm("Are you sure you want to sign out of all other devices and active sessions?")) {
-      return;
-    }
+    setConfirmSignOut(false);
     try {
       await api("/account/sessions", { method: "DELETE" });
       setSessions([]);
@@ -53,19 +38,20 @@ export default function SecurityPage({ api, account, onBack, notify }) {
     <div style={{ maxWidth: 640 }}>
       <button type="button" onClick={onBack} style={backBtn}>← Back</button>
       <h1 style={title}>Security</h1>
-
-      <section style={card}>
-        <h3 style={sectionTitle}>Two-factor authentication</h3>
-        <p style={hint}>Adds an extra step when signing in on new devices.</p>
-        <button type="button" onClick={toggle2fa} style={twoFa ? secondaryBtn : primaryBtn}>
-          {twoFa ? "Disable 2FA" : "Enable 2FA"}
-        </button>
-      </section>
+      {confirmSignOut && (
+        <ConfirmDialog
+          title="Sign out other devices?"
+          message="Other sessions will need to sign in again."
+          confirmLabel="Sign out"
+          onConfirm={revokeAll}
+          onCancel={() => setConfirmSignOut(false)}
+        />
+      )}
 
       <section style={{ ...card, marginTop: 16 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
           <h3 style={sectionTitle}>Active sessions</h3>
-          <button type="button" onClick={revokeAll} style={linkBtn}>Sign out everywhere</button>
+          <button type="button" onClick={() => setConfirmSignOut(true)} style={linkBtn}>Sign out everywhere</button>
         </div>
         {loading ? (
           <p style={hint}>Loading sessions...</p>
@@ -105,6 +91,4 @@ const card = { background: "var(--bg-card)", border: "1px solid var(--border)", 
 const sectionTitle = { fontSize: 15, fontWeight: 700, margin: 0 };
 const hint = { fontSize: 13, color: "var(--text-muted)", margin: "8px 0 12px" };
 const row = { padding: "10px 0", borderBottom: "1px solid var(--border)" };
-const primaryBtn = { padding: "10px 18px", borderRadius: 10, border: "none", background: "var(--accent)", color: "var(--text)", fontWeight: 700, cursor: "pointer" };
-const secondaryBtn = { ...primaryBtn, background: "transparent", border: "1px solid var(--border)", color: "var(--text)" };
 const linkBtn = { background: "none", border: "none", color: "var(--accent-blue)", cursor: "pointer", fontSize: 12, fontWeight: 600 };

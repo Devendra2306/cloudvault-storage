@@ -28,7 +28,7 @@ async function syncExpiredTrial(userId) {
   if (user.plan === 'pro' && user.trialEndsAt) {
     return prisma.user.update({
       where: { id: userId },
-      data: { plan: 'free', trialEndsAt: null },
+      data: { plan: 'free', trialEndsAt: null, storageQuota: BigInt(PLANS.free.storageBytes) },
     });
   }
   return user;
@@ -57,7 +57,6 @@ function formatAccountUser(user) {
     isVerified: user.isVerified,
     emailVerificationRequired: isEmailVerificationEnforced(),
     isActive: user.isActive,
-    twoFactorEnabled: user.twoFactorEnabled,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt,
     plan,
@@ -75,6 +74,7 @@ function formatAccountUser(user) {
 function newUserTrialData() {
   return {
     plan: 'pro',
+    storageQuota: BigInt(PLANS.pro.storageBytes),
     trialEndsAt: new Date(Date.now() + TRIAL_DAYS * MS_DAY),
   };
 }

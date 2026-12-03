@@ -1,59 +1,63 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { downloadFileWithProgress } from "../lib/api.js";
 import { fileIcon } from "../lib/fileTypes.js";
 
-/**
- * Loads image thumbnails via authenticated preview endpoint.
- */
 export default function AuthenticatedImage({ fileId, token, alt, mimeType }) {
+  const ref = useRef(null);
+  const [visible, setVisible] = useState(false);
   const [src, setSrc] = useState(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!fileId || !token || !mimeType?.startsWith("image/")) return;
-    let objectUrl = null;
-    let cancelled = false;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
 
-    downloadFileWithProgress(fileId, token, { disposition: "preview" })
-      .then((blob) => {
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setSrc(objectUrl);
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
+  useEffect(() => {
+    if (!visible || !token) return;
+    const controller = new AbortController();
+    let objectUrl;
+    setSrc(null);
+    setFailed(false);
+
+    async function load() {
+      const source = await downloadFileWithProgress(fileId, token, {
+        disposition: "preview",
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
+      let thumbnail = source;
+      if (mimeType === "application/pdf") {
+        const { makePdfThumbnail } = await import("../lib/pdfThumbnail.js");
+        thumbnail = await makePdfThumbnail(source);
+      }
+      if (!thumbnail || controller.signal.aborted) return;
+      objectUrl = URL.createObjectURL(thumbnail);
+      setSrc(objectUrl);
+    }
 
+    load().catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
     return () => {
-      cancelled = true;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [fileId, token, mimeType]);
-
-  if (!mimeType?.startsWith("image/") || failed) {
-    return <div style={{ fontSize: 44, display: "flex" }}>{fileIcon(mimeType)}</div>;
-  }
-
-  if (!src) {
-    return (
-      <div
-        style={{
-          width: "100%",
-          height: "100%",
-          background: "linear-gradient(90deg, var(--bg-card) 25%, var(--bg-card-hover) 50%, var(--bg-card) 75%)",
-          backgroundSize: "200% 100%",
-          animation: "shimmer 1.2s infinite",
-        }}
-      />
-    );
-  }
+  }, [fileId, mimeType, token, visible]);
 
   return (
-    <img
-      src={src}
-      alt={alt}
-      style={{ width: "100%", height: "100%", objectFit: "cover" }}
-      onError={() => setFailed(true)}
-    />
+    <div ref={ref} className="file-thumbnail">
+      {src && !failed ? (
+        <img src={src} alt={alt} onError={() => setFailed(true)} />
+      ) : (
+        <span style={{ fontSize: 44 }}>{fileIcon(mimeType)}</span>
+      )}
+    </div>
   );
 }

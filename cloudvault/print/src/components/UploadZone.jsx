@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
-import { UploadCloud, File, Loader } from 'lucide-react';
-import { printApi, api } from '../lib/api';
+import { UploadCloud, Loader } from 'lucide-react';
+import { api } from '../lib/api';
 
 const UploadZone = ({ onUploadSuccess }) => {
   const [isUploading, setIsUploading] = useState(false);
@@ -10,8 +10,6 @@ const UploadZone = ({ onUploadSuccess }) => {
   const onDrop = useCallback(async (acceptedFiles) => {
     if (!acceptedFiles || acceptedFiles.length === 0) return;
     
-    // Removed 50MB limit to match infinite upload feature
-
     if (acceptedFiles.length > 10) {
       setError('You can only upload up to 10 files at once.');
       return;
@@ -43,6 +41,8 @@ const UploadZone = ({ onUploadSuccess }) => {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
     maxFiles: 10,
+    maxSize: 50 * 1024 * 1024,
+    onDropRejected: () => setError('Choose up to 10 files, each 50 MB or smaller.'),
     multiple: true,
   });
 
@@ -66,7 +66,7 @@ const UploadZone = ({ onUploadSuccess }) => {
             <UploadCloud size={48} className="dropzone-icon" />
             <p className="font-bold">Drop your file here</p>
             <p className="hint">or click to browse</p>
-            <p className="hint mt-2">PDF, Images, Docs</p>
+            <p className="hint mt-2">Up to 10 files, 50 MB each</p>
           </div>
         )}
       </div>

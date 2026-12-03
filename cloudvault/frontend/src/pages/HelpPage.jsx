@@ -8,15 +8,14 @@ export default function HelpPage({ onBack }) {
 
   const categories = [
     { id: "getting-started", title: "Getting Started", icon: <Book size={20} color="#3b82f6" />, desc: "Learn the basics of CloudVault" },
-    { id: "security", title: "Security & E2EE", icon: <ShieldAlert size={20} color="#10b981" />, desc: "Encryption and privacy" },
+    { id: "security", title: "Account security", icon: <ShieldAlert size={20} color="#10b981" />, desc: "Encryption and privacy" },
     { id: "billing", title: "Account & Billing", icon: <CreditCard size={20} color="#f59e0b" />, desc: "Plans, quotas and payments" },
     { id: "files", title: "File Management", icon: <FolderOpen size={20} color="#8b5cf6" />, desc: "Uploads, sharing, and folders" },
   ];
 
   const faqs = [
-    { id: "f1", q: "How do I set up End-to-End Encryption (E2EE)?", a: "You can enable E2EE from your Profile Settings. We use client-side AES-256 GCM encryption so your files are encrypted before they leave your device. Make sure you safely store your Recovery Key!" },
     { id: "f2", q: "How do I share a file securely?", a: "Right-click or tap the file options menu and select 'Share'. You can create a direct link or send an email invite. For sensitive files, you can also set a password and an expiration date." },
-    { id: "f3", q: "What happens when my Mini Drive is full?", a: "Once you hit your 10 GB limit, uploads will be paused. You can free up space by moving files to the Trash and emptying it, or upgrade your plan to Expand to 2 TB." },
+    { id: "f3", q: "What happens when my Mini Drive is full?", a: "Uploads pause when you reach the storage limit shown in your drive. Permanently delete files you no longer need from Trash to free space." },
     { id: "f4", q: "Can I recover deleted files?", a: "Yes. Files moved to the Trash are kept for 30 days. You can access the Trash from the Utilities menu in the sidebar to restore them before they are permanently deleted." },
     { id: "f5", q: "Is there a file size limit for uploads?", a: "On the Free Workspace plan, the maximum file size per upload is 2 GB. Upgrading to Pro increases this limit to 100 GB per file." },
   ];

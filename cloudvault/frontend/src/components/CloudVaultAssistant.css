@@ -418,3 +418,17 @@
 .cva-widget-container--elevated { bottom: 112px; }
 @media (max-width: 768px) { .cva-widget-container--elevated { bottom: 96px; } }
 @media (max-width: 520px) { .cva-widget-container--elevated { bottom: 80px; } }
+
+@media (max-width: 768px) {
+  .cva-widget-container:not(.cva-widget-container--open) {
+    top: 4px;
+    bottom: auto;
+    left: 56px;
+    right: auto;
+  }
+
+  .cva-widget-container:not(.cva-widget-container--open) .cva-toggle-btn {
+    width: 40px;
+    height: 40px;
+  }
+}

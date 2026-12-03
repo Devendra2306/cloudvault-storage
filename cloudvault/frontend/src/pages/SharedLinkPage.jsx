@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { apiFetch, triggerBrowserDownload } from "../lib/api.js";
+import { triggerBrowserDownload } from "../lib/api.js";
 import { API } from "../lib/constants.js";
 import { fmt, fileIcon, isPreviewable } from "../lib/fileTypes.js";
 import PreviewModal from "../components/PreviewModal.jsx";
@@ -315,20 +315,37 @@ export default function SharedLinkPage({ token }) {
   const [hoverPreview, setHoverPreview] = useState(false);
   const [hoverDownload, setHoverDownload] = useState(false);
 
+  const requestShare = async (action, pwd) => {
+    const bearer = localStorage.getItem("cv_token") || sessionStorage.getItem("cv_token");
+    const headers = { "Content-Type": "application/json" };
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    const res = await fetch(`${API}/share/${token}${action ? `/${action}` : ""}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ password: pwd }),
+    });
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({}));
+      throw new Error(error.message || "The shared file could not be opened.");
+    }
+    return res;
+  };
+
   const fetchShare = async (pwd = "") => {
     setLoading(true);
     setError(null);
     try {
-      const url = `/share/${token}${pwd ? `?password=${encodeURIComponent(pwd)}` : ""}`;
-      const data = await apiFetch(url, {}, null);
+      const response = await requestShare("", pwd);
+      const { data } = await response.json();
       setShareData(data);
       setPasswordRequired(false);
     } catch (err) {
       const msg = (err.message || "").toLowerCase();
-      if (msg.includes("password required") || msg.includes("invalid password") || msg.includes("forbidden") || msg.includes("session expired")) {
+      if (msg === "password required" || msg === "invalid password") {
         setPasswordRequired(true);
         if (pwd) setError("Invalid password");
       } else {
+        setPasswordRequired(false);
         setError(err.message || "Failed to load shared link.");
       }
     } finally {
@@ -337,18 +354,22 @@ export default function SharedLinkPage({ token }) {
   };
 
   useEffect(() => {
+    setShareData(null);
+    setPassword("");
     fetchShare();
     // eslint-disable-next-line
   }, [token]);
+
+  const fetchSharedContent = async (action) => {
+    const res = await requestShare(action, password);
+    return res.blob();
+  };
 
   const handleDownload = async () => {
     if (!shareData || downloading) return;
     setDownloading(true);
     try {
-      const url = `/share/${token}/download${password ? `?password=${encodeURIComponent(password)}` : ""}`;
-      const res = await fetch(`${API}${url}`);
-      if (!res.ok) throw new Error("Download failed");
-      const blob = await res.blob();
+      const blob = await fetchSharedContent("download");
       triggerBrowserDownload(blob, shareData.file.name);
     } catch (err) {
       setError(err.message);
@@ -357,12 +378,7 @@ export default function SharedLinkPage({ token }) {
     }
   };
 
-  const fetchPreviewBlob = async () => {
-    const url = `/share/${token}/preview${password ? `?password=${encodeURIComponent(password)}` : ""}`;
-    const res = await fetch(`${API}${url}`);
-    if (!res.ok) throw new Error("Failed to load preview");
-    return await res.blob();
-  };
+  const fetchPreviewBlob = () => fetchSharedContent("preview");
 
   /* ── Loading state: skeleton ── */
   if (loading) return <ShareSkeleton />;

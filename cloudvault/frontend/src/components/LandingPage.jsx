@@ -1,7 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { CheckCircle2 } from "lucide-react";
-import { BRAND, API } from "../lib/constants.js";
-import { fmt } from "../lib/fileTypes.js";
+import { BRAND } from "../lib/constants.js";
 import { PLANS } from "../lib/plans.js";
 import About from './marketing/About';
 import Contact from './marketing/Contact';
@@ -88,34 +87,8 @@ function useScrollReveal() {
   }, []);
 }
 
-function useCounter(end, duration = 2000) {
-  const [val, setVal] = useState(0);
-  const ref = useRef(null);
-  const started = useRef(false);
-  useEffect(() => {
-    if (!ref.current) return;
-    const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting && !started.current) {
-        started.current = true;
-        const startTime = performance.now();
-        const tick = (now) => {
-          const p = Math.min((now - startTime) / duration, 1);
-          const eased = 1 - Math.pow(1 - p, 3);
-          setVal(Math.floor(eased * end));
-          if (p < 1) requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      }
-    }, { threshold: 0.3 });
-    io.observe(ref.current);
-    return () => io.disconnect();
-  }, [end, duration]);
-  return [val, ref];
-}
-
 /* ─── Component ─── */
 export default function LandingPage({ view = "landing", onNavigate, onGetStarted, onLogin, onSignUp }) {
-  const [stats, setStats] = useState({ filesStored: 0, activeUsers: 0, storageUsed: 0, storageCapacity: 10 * 1024 ** 4 });
   const [scrolled, setScrolled] = useState(false);
   const [openFaq, setOpenFaq] = useState(null);
   const headerRef = useRef(null);
@@ -123,17 +96,11 @@ export default function LandingPage({ view = "landing", onNavigate, onGetStarted
   useScrollReveal();
 
   useEffect(() => {
-    fetch(`${API}/public/stats`).then((r) => r.json()).then((d) => { if (d.success && d.data) setStats(d.data); }).catch(() => {});
-  }, []);
-
-  useEffect(() => {
     const fn = () => setScrolled(window.scrollY > 30);
     window.addEventListener("scroll", fn, { passive: true });
     return () => window.removeEventListener("scroll", fn);
   }, []);
 
-  const [filesCount, filesRef] = useCounter(stats.filesStored || 1240, 2200);
-  const [usersCount, usersRef] = useCounter(stats.activeUsers || 380, 2000);
 
   const canvasRef = useRef(null);
 
@@ -257,10 +224,6 @@ export default function LandingPage({ view = "landing", onNavigate, onGetStarted
           </div>
 
           <div className="lr-hero__content">
-            <div className="lr-hero__badge-green lr-reveal">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-              Trusted by 500k+ users
-            </div>
             <h1 className="lr-hero__title lr-reveal">
                 Powerful Cloud Storage,<br />Built for Simplicity.
               </h1>
@@ -274,93 +237,18 @@ export default function LandingPage({ view = "landing", onNavigate, onGetStarted
           </div>
 
           {/* Dashboard mockup */}
-          <div className="lr-hero__preview lr-reveal">
-            <div className="lr-preview">
-              <div className="lr-preview__glow" aria-hidden="true" />
-              <div className="lr-preview__body">
-                <aside className="lr-preview__side-icons">
-                  <span className="side-icon active"><svg width="20" height="20" viewBox="0 0 24 24" fill="var(--accent)" stroke="none"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span>
-                  <span className="side-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
-                  <span className="side-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><line x1="9" x2="15" y1="3" y2="3"/><line x1="9" x2="15" y1="21" y2="21"/><path d="M9 3v18"/><path d="M15 3v18"/></svg></span>
-                  <span className="side-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
-                </aside>
-                <div className="lr-preview__main">
-                  <div className="lr-preview__header">
-                    <div className="lr-preview__search">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                      Search
-                    </div>
-                    <button className="lr-preview__upload-btn">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                      Upload
-                    </button>
-                  </div>
-                  
-                  <div className="lr-preview__grid">
-                    <div className="lr-preview__card folder" style={{ animationDelay: '0.6s' }}>
-                      <div className="lr-folder-icon" />
-                      <div className="lr-card-info">
-                        <h5>Project Alpha</h5>
-                        <span>Folder · 1.2 GB</span>
-                      </div>
-                    </div>
-                    
-                    <div className="lr-preview__card folder small-folder" style={{ animationDelay: '0.7s' }}>
-                      <div className="lr-folder-icon" />
-                    </div>
-
-                    <div className="lr-preview__card folder small-folder" style={{ animationDelay: '0.8s' }}>
-                      <div className="lr-folder-icon" />
-                    </div>
-                    
-                    <div className="lr-preview__card file glass-file" style={{ animationDelay: '0.9s' }}>
-                      <div className="lr-file-icon excel">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
-                      </div>
-                      <div className="lr-card-info">
-                        <h5>Q3 Report.xlsx</h5>
-                        <span>Spreadsheet · 2.4 MB</span>
-                      </div>
-                    </div>
-                  </div>
-                  
-                  <div className="lr-preview__pagination">
-                    <span className="dot active"></span>
-                    <span className="dot"></span>
-                    <span className="dot"></span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="lr-hero__ctas-centered lr-reveal">
-            <button type="button" className="lr-btn lr-btn--mega-red" onClick={onGetStarted}>
-              Start Free – 5GB Included
-            </button>
-            <a href="#login" onClick={(e) => { e.preventDefault(); onLogin(); }} className="lr-hero__login-link">
-              Log In
-            </a>
-          </div>      
+          <figure className="lr-drive-screenshot lr-reveal">
+            <img src="/drive-screenshot.webp" alt="CloudVault Drive showing sample PDFs and notes with file actions" width="1280" height="800" />
+          </figure>
         </section>
 
         {/* ━━━ LOGOS / TRUST BAR ━━━ */}
-        <section className="lr-trust lr-reveal">
-          <p>Secured with industry-leading technology</p>
-          <div className="lr-trust__logos">
-            {["AES-256", "TLS 1.3", "SOC 2", "GDPR"].map((l) => (
-              <span key={l} className="lr-trust__badge">{l}</span>
-            ))}
-          </div>
-        </section>
-
-        {/* ━━━ FEATURES ━━━ */}
         <section id="features" className="lr-section">
           <div className="lr-section__inner">
             <div className="lr-section__header lr-reveal">
               <span className="lr-kicker">All-in-one platform</span>
               <h2>Everything you need to<br />store and share.</h2>
-              <p>{BRAND.name} combines encrypted cloud storage with powerful tools to manage your digital life with confidence.</p>
+              <p>{BRAND.name} brings file storage, previews, and sharing together.</p>
             </div>
             <div className="lr-features lr-reveal">
               {FEATURES.map((f, i) => (
@@ -380,13 +268,11 @@ export default function LandingPage({ view = "landing", onNavigate, onGetStarted
             <div className="lr-security lr-reveal">
               <div className="lr-security__text">
                 <span className="lr-kicker">Security first</span>
-                <h2>Your data stays encrypted and private.</h2>
+                <h2>Control access to your shared files.</h2>
                 <p>
-                  We protect your data with AES-256 encryption at rest and TLS 1.3 in transit.
-                  Only you — and the people you explicitly authorize — can access your files.
+                  Set a password or expiration date on a share link, and revoke the link when you are done.
                 </p>
                 <ul className="lr-security__checks">
-                  <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>End-to-end encryption</li>
                   <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Activity audit logs</li>
                   <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Role-based access control</li>
                   <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Password-protected sharing</li>
@@ -429,33 +315,13 @@ export default function LandingPage({ view = "landing", onNavigate, onGetStarted
         </section>
 
         {/* ━━━ STATS ━━━ */}
-        <section className="lr-stats lr-reveal">
-          <div className="lr-stats__inner">
-            <div className="lr-stats__item" ref={filesRef}>
-              <strong>{filesCount.toLocaleString()}+</strong>
-              <span>Files stored</span>
-            </div>
-            <div className="lr-stats__divider" />
-            <div className="lr-stats__item">
-              <strong>{fmt(stats.storageCapacity)}</strong>
-              <span>Total capacity</span>
-            </div>
-            <div className="lr-stats__divider" />
-            <div className="lr-stats__item" ref={usersRef}>
-              <strong>{usersCount.toLocaleString()}+</strong>
-              <span>Active users</span>
-            </div>
-          </div>
-        </section>
-
-        {/* ━━━ PRICING ━━━ */}
         <section id="pricing" className="lr-section lr-section--alt">
             <div className="lr-section__inner">
               <div className="lr-section__header lr-reveal">
                 <h2>Simple & Transparent</h2>
                 <p>Choose the CloudVault experience that fits your storage needs.</p>
               </div>
-              <div className="lr-pricing lr-reveal" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '32px' }}>
+              <div className="lr-pricing lr-reveal" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '32px' }}>
                 <article className="lr-plan">
                   <h3>Free Plan</h3>
                   <div className="lr-plan__price">₹0<span>/ month</span></div>
@@ -474,7 +340,6 @@ export default function LandingPage({ view = "landing", onNavigate, onGetStarted
                 <article className="lr-plan lr-plan--pop" style={{ border: '1px solid rgba(217,0,7,0.3)' }}>
                   <h3>Coming Soon</h3>
                   <p style={{ color: 'var(--text-secondary)', marginBottom: '32px', fontSize: '15px' }}>More storage. More possibilities. Premium CloudVault plans with additional storage and advanced features are coming soon.</p>
-                  <button className="lr-btn lr-btn--primary lr-btn--full" onClick={() => alert('Notifications coming soon!')}>Notify Me</button>
                 </article>
               </div>
             </div>
@@ -1403,7 +1268,12 @@ const LANDING_CSS = `
 
 
 @media (max-width: 600px) {
-  .lr-hero { padding: 130px 20px 60px; }
+  .lr-hero { padding: 112px 20px 48px; }
+  .lr-nav__inner { padding-inline: 12px; gap: 8px; }
+  .lr-nav__wordmark { font-size: 15px; }
+  .lr-nav__actions { gap: 4px; }
+  .lr-nav__actions .lr-btn { padding: 8px 10px; font-size: 12px; white-space: nowrap; }
+  .lr-drive-screenshot { margin-top: 30px; }
   .lr-features { grid-template-columns: 1fr; }
   .lr-pricing { grid-template-columns: 1fr; }
   .lr-section { padding: 64px 20px; }
@@ -1412,6 +1282,19 @@ const LANDING_CSS = `
   .lr-stats__inner { flex-direction: column; gap: 28px; }
   .lr-stats__divider { width: 48px; height: 1px; }
   .lr-footer__grid { grid-template-columns: 1fr; gap: 28px; }
+}
+
+.lr-drive-screenshot {
+  margin: 48px auto 0;
+  width: min(100%, 960px);
+}
+
+.lr-drive-screenshot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
 }
 `;
 

@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('node:crypto');
 
 let JWT_SECRET = process.env.JWT_SECRET;
 let JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET;
@@ -16,7 +16,7 @@ if (!JWT_SECRET || !JWT_REFRESH_SECRET) {
 }
 
 const JWT_ACCESS_EXPIRY = process.env.JWT_ACCESS_EXPIRY || '15m';
-const JWT_REFRESH_EXPIRY = process.env.JWT_REFRESH_EXPIRY || '7d';
+const JWT_REFRESH_EXPIRY = process.env.JWT_REFRESH_EXPIRY || '30d';
 
 /**
  * Generate access token
@@ -30,10 +30,12 @@ const generateAccessToken = (payload) => {
 /**
  * Generate refresh token
  */
-const generateRefreshToken = (payload) => {
-  return jwt.sign({ ...payload, jti: uuidv4() }, JWT_REFRESH_SECRET, {
-    expiresIn: JWT_REFRESH_EXPIRY,
-  });
+const generateRefreshToken = (payload, expiresAt) => {
+  const claims = { ...payload, jti: uuidv4() };
+  if (expiresAt) {
+    return jwt.sign({ ...claims, exp: Math.floor(expiresAt.getTime() / 1000) }, JWT_REFRESH_SECRET);
+  }
+  return jwt.sign(claims, JWT_REFRESH_SECRET, { expiresIn: JWT_REFRESH_EXPIRY });
 };
 
 /**

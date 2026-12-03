@@ -1,10 +1,12 @@
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const prisma = require('../config/database');
 const { NotFoundError, ForbiddenError, ValidationError } = require('../middleware/errorHandler');
 const { sendShareInvitationEmail } = require('../config/email');
 const { createNotification, logActivity } = require('../services/userAccount');
 const { serveDownload, servePreview } = require('../config/storage');
+
+const { authorizeShareLink, activeShare } = require('../services/fileAccess');
 
 const frontendUrl = () => process.env.APP_URL || 'https://www.cloudvault.co.in';
 const shareUrlFor = (token) => `${frontendUrl()}/share/${token}`;
@@ -24,7 +26,7 @@ const createFileShare = async (req, res, next) => {
       where: { id },
     });
 
-    if (!file) {
+    if (!file || file.deletedAt || file.trashedAt) {
       throw new NotFoundError('File not found');
     }
 
@@ -32,7 +34,10 @@ const createFileShare = async (req, res, next) => {
       throw new ForbiddenError('You do not have permission to share this file');
     }
 
-    const recipientEmail = sharedWithEmail || email;
+    const recipientEmail = shareType === 'link' ? null : (sharedWithEmail || email)?.trim().toLowerCase();
+    if (shareType !== 'link' && !recipientEmail) {
+      throw new ValidationError('Enter a recipient email address');
+    }
     const sharedWithUser = recipientEmail
       ? await prisma.user.findUnique({ where: { email: recipientEmail } })
       : null;
@@ -64,12 +69,6 @@ const createFileShare = async (req, res, next) => {
       },
     });
 
-    // Update file share count
-    await prisma.file.update({
-      where: { id },
-      data: { isPublic: true },
-    });
-
     const shareUrl = shareUrlFor(token);
     await logActivity(userId, shareType === 'email' ? 'share_email_created' : 'share_link_created', 'file', id, file.name, req);
     await createNotification(userId, 'share_created', 'Share created', `"${file.name}" is ready to share.`, { fileId: id, shareId: share.id });
@@ -90,9 +89,9 @@ const createFileShare = async (req, res, next) => {
         console.warn('EMAIL SEND FAILED:', emailResult.message || emailResult.error);
         emailWarning = emailResult.message || 'Email service failure';
       }
-      if (sharedWithUser) {
-        await createNotification(sharedWithUser.id, 'share_received', 'New shared file', `${req.user.fullName || req.user.email} shared "${file.name}" with you.`, { fileId: id, shareId: share.id });
-      }
+    }
+    if (sharedWithUser) {
+      await createNotification(sharedWithUser.id, 'share_received', 'New shared file', `${req.user.fullName || req.user.email} shared "${file.name}" with you.`, { fileId: id, shareId: share.id });
     }
 
     res.status(201).json({
@@ -121,7 +120,7 @@ const shareFileWithUser = async (req, res, next) => {
       where: { id },
     });
 
-    if (!file) {
+    if (!file || file.deletedAt || file.trashedAt) {
       throw new NotFoundError('File not found');
     }
 
@@ -147,6 +146,8 @@ const shareFileWithUser = async (req, res, next) => {
       where: {
         fileId: id,
         sharedWith: sharedWithUser.id,
+        shareType: 'user',
+        ...activeShare(new Date()),
       },
     });
 
@@ -225,7 +226,7 @@ const listFileShares = async (req, res, next) => {
 
     const sharesWithUrl = shares.map((share) => ({
       ...sanitizeShare(share),
-      shareUrl: ['link', 'email'].includes(share.shareType)
+      shareUrl: share.shareToken
         ? shareUrlFor(share.shareToken)
         : null,
     }));
@@ -263,7 +264,7 @@ const revokeFileShare = async (req, res, next) => {
       where: { id: shareId },
     });
 
-    if (!share) {
+    if (!share || share.fileId !== id) {
       throw new NotFoundError('Share not found');
     }
 
@@ -288,100 +289,17 @@ const revokeFileShare = async (req, res, next) => {
   }
 };
 
-/**
- * Access a shared file/folder (Public endpoint)
- */
 const accessSharedFile = async (req, res, next) => {
   try {
-    const { token } = req.params;
-    const password = req.body?.password || req.query?.password || req.headers['x-share-password'];
-
-    const share = await prisma.fileShare.findUnique({
-      where: { shareToken: token },
-      include: {
-        file: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                fullName: true,
-                avatarUrl: true,
-              },
-            },
-          },
-        },
-      },
-    });
-
-    if (!share) {
-      return res.status(404).json({
-        success: false,
-        error: 'Share not found',
-        message: 'This share link does not exist or has been removed.',
-      });
-    }
-
-    if (!share.isActive) {
-      return res.status(403).json({
-        success: false,
-        error: 'Share revoked',
-        message: 'This share link has been revoked by the owner.',
-      });
-    }
-
-    if (share.expiresAt && share.expiresAt < new Date()) {
-      return res.status(403).json({
-        success: false,
-        error: 'Share expired',
-        message: 'This share link has expired.',
-      });
-    }
-
-    if (share.maxViews && share.viewCount >= share.maxViews) {
-      return res.status(403).json({
-        success: false,
-        error: 'Share limit reached',
-        message: 'This share link has reached its maximum view limit.',
-      });
-    }
-
-    // Check password if set
-    if (share.password) {
-      if (!password) {
-        return res.status(401).json({
-          success: false,
-          error: 'Password required',
-          message: 'Password required',
-          code: 'PASSWORD_REQUIRED'
-        });
-      }
-      const isMatch = await bcrypt.compare(password, share.password);
-      if (!isMatch) {
-        return res.status(403).json({
-          success: false,
-          error: 'Invalid password',
-          message: 'Invalid password',
-          code: 'INVALID_PASSWORD'
-        });
-      }
-    }
-
-    // Increment view count — run in parallel for speed
-    Promise.all([
-      prisma.fileShare.update({ where: { id: share.id }, data: { viewCount: { increment: 1 } } }),
-      prisma.file.update({ where: { id: share.file.id }, data: { viewCount: { increment: 1 }, lastAccessedAt: new Date() } }),
-      logActivity(share.sharedBy, 'shared_file_viewed', 'file', share.file.id, share.file.name, req),
-    ]).catch(() => {/* fire-and-forget analytics */});
-
+    const share = await authorizeShareLink(req, 'metadata');
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       success: true,
       data: {
         file: {
-          id: share.file.id,
           name: share.file.name,
           mimeType: share.file.mimeType,
           size: Number(share.file.size),
-          thumbnailUrl: share.file.thumbnailUrl,
         },
         permission: share.permission,
         expiresAt: share.expiresAt,
@@ -393,71 +311,55 @@ const accessSharedFile = async (req, res, next) => {
   }
 };
 
-/**
- * Download shared file (public endpoint) — redirects to Cloudinary attachment
- */
-const downloadSharedFile = async (req, res, next) => {
+const serveSharedFile = (action) => async (req, res, next) => {
   try {
-    const { token } = req.params;
-    const password = req.body?.password || req.query?.password || req.headers['x-share-password'];
-
-    const share = await prisma.fileShare.findUnique({
-      where: { shareToken: token },
-      include: { file: true },
-    });
-
-    if (!share) return res.status(404).json({ success: false, error: 'Share not found' });
-    if (!share.isActive) return res.status(403).json({ success: false, error: 'Share revoked' });
-    if (share.expiresAt && share.expiresAt < new Date()) return res.status(403).json({ success: false, error: 'Share expired' });
-    if (share.maxViews && share.viewCount >= share.maxViews) return res.status(403).json({ success: false, error: 'Share limit reached' });
-
-    if (share.password) {
-      if (!password) return res.status(403).json({ success: false, error: 'Password required' });
-      const isMatch = await bcrypt.compare(password, share.password);
-      if (!isMatch) return res.status(403).json({ success: false, error: 'Invalid password' });
-    }
-
-    // Check permission for download
-    if (share.permission === 'view') {
-      return res.status(403).json({ success: false, error: 'Download not permitted', message: 'This share link only allows viewing.' });
-    }
-
-    // Fire-and-forget analytics
+    const share = await authorizeShareLink(req, action);
+    const download = action === 'download';
+    const counter = download ? 'downloadCount' : 'viewCount';
     Promise.all([
-      prisma.file.update({ where: { id: share.file.id }, data: { downloadCount: { increment: 1 }, lastAccessedAt: new Date() } }),
-      logActivity(share.sharedBy, 'shared_file_downloaded', 'file', share.file.id, share.file.name, req),
+      prisma.file.update({
+        where: { id: share.fileId },
+        data: { [counter]: { increment: 1 }, lastAccessedAt: new Date() },
+      }),
+      logActivity(share.sharedBy, download ? 'shared_file_downloaded' : 'shared_file_viewed', 'file', share.fileId, share.file.name, req),
     ]).catch(() => {});
-
-    return serveDownload(res, share.file, share.file.name);
+    const serve = download ? serveDownload : servePreview;
+    return await serve(res, share.file);
   } catch (error) {
     next(error);
   }
 };
 
-/**
- * Preview shared file (public endpoint) — redirects to Cloudinary preview
- */
-const previewSharedFile = async (req, res, next) => {
+const downloadSharedFile = serveSharedFile('download');
+const previewSharedFile = serveSharedFile('preview');
+
+const listReceivedShares = async (req, res, next) => {
   try {
-    const { token } = req.params;
-    const password = req.body?.password || req.query?.password || req.headers['x-share-password'];
-
-    const share = await prisma.fileShare.findUnique({
-      where: { shareToken: token },
-      include: { file: true },
+    const shares = await prisma.fileShare.findMany({
+      where: {
+        ...activeShare(new Date()),
+        sharedWith: req.user.id,
+        shareType: { in: ['user', 'email'] },
+        file: { deletedAt: null, trashedAt: null },
+        AND: [{
+          OR: [{ maxViews: null }, { maxViews: { gt: prisma.fileShare.fields.viewCount } }],
+        }],
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        createdAt: true,
+        shareToken: true,
+        file: { select: { name: true, mimeType: true, size: true } },
+      },
     });
-
-    if (!share) return res.status(404).json({ success: false, error: 'Share not found' });
-    if (!share.isActive) return res.status(403).json({ success: false, error: 'Share revoked' });
-    if (share.expiresAt && share.expiresAt < new Date()) return res.status(403).json({ success: false, error: 'Share expired' });
-
-    if (share.password) {
-      if (!password) return res.status(403).json({ success: false, error: 'Password required' });
-      const isMatch = await bcrypt.compare(password, share.password);
-      if (!isMatch) return res.status(403).json({ success: false, error: 'Invalid password' });
-    }
-
-    return servePreview(res, share.file);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      success: true,
+      data: shares.map(({ id, createdAt, shareToken, file }) => ({
+        id, createdAt, shareToken, ...file, size: Number(file.size),
+      })),
+    });
   } catch (error) {
     next(error);
   }
@@ -654,6 +556,7 @@ module.exports = {
   accessSharedFile,
   downloadSharedFile,
   previewSharedFile,
+  listReceivedShares,
   shareFolder,
   listFolderShares,
   revokeFolderShare,

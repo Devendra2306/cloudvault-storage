@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
 import { downloadFileWithProgress } from "../lib/api.js";
 import { previewKind } from "../lib/fileTypes.js";
 import CommentsPanel from "./CommentsPanel.jsx";
-import AdvancedPdfViewer from "./AdvancedPdfViewer.jsx";
+const AdvancedPdfViewer = lazy(() => import("./AdvancedPdfViewer.jsx"));
 
 function Spinner({ size = 22 }) {
   return (
@@ -214,7 +214,7 @@ export default function PreviewModal({ file, token, onClose, customFetchBlob }) 
     if (kind === "pdf" && url) {
       return (
         <div style={{ width: "80vw", height: "85vh", background: "var(--bg-card)", borderRadius: 12, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-           <AdvancedPdfViewer url={url} onClose={onClose} />
+           <Suspense fallback={<Spinner />}><AdvancedPdfViewer url={url} onClose={onClose} /></Suspense>
         </div>
       );
     }

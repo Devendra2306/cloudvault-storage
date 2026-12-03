@@ -18,7 +18,7 @@ model User {
   fullName           String?
   avatarUrl          String?
   storageUsed        BigInt    @default(0)
-  storageQuota       BigInt    @default(26843545600)
+  storageQuota       BigInt    @default(5368709120)
   extraStorageBytes  BigInt    @default(0)
   plan               String    @default("free")
   trialEndsAt        DateTime?
@@ -260,6 +260,7 @@ model VerificationToken {
   tokenType String
   expiresAt DateTime
   usedAt    DateTime?
+  attempts  Int      @default(0)
   createdAt DateTime @default(now())
 
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -272,6 +273,7 @@ model VerificationToken {
 model PrintJob {
   id          String    @id @default(uuid())
   code        String    @unique
+  deleteTokenHash String?
   status      String    @default("pending")
   expiresAt   DateTime
   createdAt   DateTime  @default(now())
@@ -289,7 +291,8 @@ model PrintFile {
   fileName    String
   fileSize    BigInt
   mimeType    String?
-  s3Key       String    @unique
+  s3Key       String
+  s3Location  String?
   downloads   Int       @default(0)
   isDriveRef  Boolean   @default(false)
   

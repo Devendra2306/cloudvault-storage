@@ -10,7 +10,6 @@ router.delete('/sessions/:id', authenticate, accountController.revokeSession);
 router.get('/security/login-history', authenticate, accountController.getLoginHistory);
 router.get('/activity', authenticate, accountController.getActivityFeed);
 router.post('/verify-email/resend', authenticate, accountController.resendVerification);
-router.post('/security/2fa', authenticate, accountController.toggleTwoFactor);
 router.delete('/', authenticate, accountController.deleteAccount);
 
 module.exports = router;

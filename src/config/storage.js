@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
-const { v4: uuidv4 } = require('uuid');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+const { randomUUID: uuidv4 } = require('node:crypto');
 const sanitize = require('sanitize-filename');
 const cloudinaryConfig = require('./cloudinary');
 
@@ -17,6 +19,11 @@ const getS3 = () => {
  * Active storage provider for NEW uploads: 'cloudinary' (default) or 's3'.
  * Switch by setting STORAGE_PROVIDER=s3 in .env when returning to AWS.
  */
+const PRIVATE_UPLOADS = 'cv-private-uploads';
+const PRIVATE_PRINT = 'cv-private-print';
+const isPrivateCloudinaryKey = (key) =>
+  key.startsWith(`${PRIVATE_UPLOADS}/`) || key.startsWith(`${PRIVATE_PRINT}/`);
+
 const getActiveProvider = () => {
   const provider = (process.env.STORAGE_PROVIDER || 'cloudinary').toLowerCase().trim();
   return provider === 's3' ? 's3' : 'cloudinary';
@@ -41,7 +48,7 @@ const encodeFilename = (name) => {
  * Upload a file from local disk path to the active storage provider.
  * Returns { key, bucket, location, resourceType }.
  */
-const uploadFromPath = async (filePath, { userId, originalName, mimeType, folder = 'uploads', isPrint = false } = {}) => {
+const uploadFromPath = async (filePath, { userId, originalName, mimeType, isPrint = false } = {}) => {
   const provider = getActiveProvider();
   const sanitizedName = sanitize(originalName || 'file') || 'file';
   const ext = path.extname(sanitizedName);
@@ -78,13 +85,15 @@ const uploadFromPath = async (filePath, { userId, originalName, mimeType, folder
   }
 
   // Cloudinary (default)
-  const targetFolder = isPrint ? 'cld-print-queue' : folder;
-  const publicId = isPrint ? uuidv4() : `${userId}/${uuidv4()}`;
+  const targetFolder = isPrint ? PRIVATE_PRINT : PRIVATE_UPLOADS;
   const resourceType = cloudinaryConfig.mimeToResourceType(mimeType);
+  const baseId = isPrint ? uuidv4() : `${userId}/${uuidv4()}`;
+  const publicId = resourceType === 'raw' ? `${baseId}${ext}` : baseId;
   const result = await cloudinaryConfig.uploadFilePath(filePath, {
     folder: targetFolder,
     publicId,
     resourceType,
+    extra: { type: 'authenticated' },
   });
 
   return {
@@ -98,97 +107,133 @@ const uploadFromPath = async (filePath, { userId, originalName, mimeType, folder
 /**
  * Get a direct URL for a stored file (Cloudinary URL or S3 pre-signed URL).
  */
+const cloudinaryFileUrl = (file, expiresInSeconds) => {
+  const resourceType = cloudinaryConfig.mimeToResourceType(file.mimeType);
+  const format = resourceType === 'raw' ? undefined : path.extname(file.s3Location || '').slice(1);
+  if (!isPrivateCloudinaryKey(file.s3Key)) {
+    return cloudinaryConfig.getFileUrl(file.s3Key, { resourceType, transform: { format } });
+  }
+
+  return cloudinaryConfig.cloudinary.utils.private_download_url(file.s3Key, format || undefined, {
+    resource_type: resourceType,
+    type: 'authenticated',
+    expires_at: Math.floor(Date.now() / 1000) + expiresInSeconds,
+    attachment: false,
+  });
+};
+
 const getDownloadUrlForFile = async (file, expiresInSeconds = 3600) => {
   if (isCloudinaryRecord(file)) {
-    return cloudinaryConfig.getFileUrl(file.s3Key, {
-      resourceType: cloudinaryConfig.mimeToResourceType(file.mimeType),
-    });
+    return cloudinaryFileUrl(file, expiresInSeconds);
   }
   const { getSignedFileUrl } = getS3();
   return getSignedFileUrl(file.s3Key, expiresInSeconds, {
+    bucket: file.s3Bucket,
     responseContentType: file.mimeType || undefined,
     responseContentDisposition: `attachment; ${encodeFilename(file.name)}`,
   });
 };
 
-/**
- * Serve a file download (redirect for Cloudinary, stream for S3).
- */
-const serveDownload = async (res, file, downloadName) => {
-  const name = downloadName || file.name || file.fileName || 'download';
-  if (isCloudinaryRecord(file)) {
-    const url = cloudinaryConfig.getAttachmentUrl(
-      file.s3Key,
-      name,
-      cloudinaryConfig.mimeToResourceType(file.mimeType)
-    );
-    return res.redirect(url);
-  }
-
-  const { getObjectStream } = getS3();
-  const s3Object = await getObjectStream(file.s3Key);
-  const contentType = file.mimeType || s3Object.ContentType || 'application/octet-stream';
-  res.setHeader('Content-Type', contentType);
-  res.setHeader('Content-Disposition', `attachment; ${encodeFilename(name)}`);
-  if (s3Object.ContentLength != null) {
-    res.setHeader('Content-Length', String(s3Object.ContentLength));
-  }
-  res.setHeader('Cache-Control', 'private, max-age=3600');
-  return s3Object.Body.pipe(res);
+const openCloudinaryFile = async (file) => {
+  const url = cloudinaryFileUrl(file, 60);
+  const response = await fetch(url);
+  if (!response.ok || !response.body) throw new Error('Cloudinary file could not be read');
+  return response;
 };
 
-/**
- * Serve an inline preview (redirect for Cloudinary, stream for S3).
- */
-const servePreview = async (res, file) => {
-  const name = file.name || file.fileName || 'file';
+const copyStoredFile = async (file) => {
+  const extension = path.extname(file.s3Key || file.name);
+  const key = `uploads/${file.userId}/${uuidv4()}${extension}`;
   if (isCloudinaryRecord(file)) {
-    const url = cloudinaryConfig.getFileUrl(file.s3Key, {
-      resourceType: cloudinaryConfig.mimeToResourceType(file.mimeType),
-    });
-    return res.redirect(url);
+    const response = await openCloudinaryFile(file);
+    const body = Readable.fromWeb(response.body);
+    try {
+      const resourceType = cloudinaryConfig.mimeToResourceType(file.mimeType);
+      const copy = await cloudinaryConfig.uploadFile(body, {
+        folder: PRIVATE_UPLOADS,
+        publicId: `${file.userId}/${uuidv4()}${resourceType === 'raw' ? extension : ''}`,
+        resourceType,
+        extra: { type: 'authenticated' },
+      });
+      return { s3Key: copy.publicId, s3Bucket: 'cloudinary', s3Location: copy.url };
+    } finally {
+      body.destroy();
+    }
   }
 
-  const { getObjectStream } = getS3();
-  const s3Object = await getObjectStream(file.s3Key);
-  const contentType = file.mimeType || s3Object.ContentType || 'application/octet-stream';
-  res.setHeader('Content-Type', contentType);
-  res.setHeader('Content-Disposition', `inline; ${encodeFilename(name)}`);
-  if (s3Object.ContentLength != null) {
-    res.setHeader('Content-Length', String(s3Object.ContentLength));
-  }
-  res.setHeader('Cache-Control', 'private, max-age=1800');
-  return s3Object.Body.pipe(res);
+  const { s3, BUCKET } = getS3();
+  const { CopyObjectCommand } = require('@aws-sdk/client-s3');
+  const bucket = file.s3Bucket || BUCKET;
+  const source = [bucket, ...file.s3Key.split('/')].map(encodeURIComponent).join('/');
+  await s3.send(new CopyObjectCommand({ Bucket: bucket, Key: key, CopySource: source }));
+  return { s3Key: key, s3Bucket: bucket, s3Location: null };
 };
+
+const streamStoredFile = async (res, file, disposition, name) => {
+  let body;
+  let length;
+  let contentType;
+  if (isCloudinaryRecord(file)) {
+    const response = await openCloudinaryFile(file);
+    body = Readable.fromWeb(response.body);
+    length = response.headers.get('content-encoding') ? null : response.headers.get('content-length');
+    contentType = response.headers.get('content-type');
+  } else {
+    const { getObjectStream } = getS3();
+    const object = await getObjectStream(file.s3Key, file.s3Bucket);
+    body = object.Body;
+    length = object.ContentLength;
+    contentType = object.ContentType;
+  }
+
+  res.setHeader('Content-Type', file.mimeType || contentType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `${disposition}; ${encodeFilename(name)}`);
+  res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (length != null) res.setHeader('Content-Length', String(length));
+  return pipeline(body, res);
+};
+
+const serveDownload = (res, file, name = file.name || file.fileName || 'download') =>
+  streamStoredFile(res, file, 'attachment', name);
+
+const servePreview = (res, file) =>
+  streamStoredFile(res, file, 'inline', file.name || file.fileName || 'file');
 
 /**
  * Serve a print job file (download or preview) from either Cloudinary or S3.
  */
 const servePrintFile = async (res, printFile, preview = false) => {
-  const isCldPrint = printFile.s3Key.startsWith('cld-print-queue/');
+  const isCldPrint = printFile.s3Key.startsWith('cld-print-queue/') || printFile.s3Key.startsWith(`${PRIVATE_PRINT}/`);
   const isS3Print = printFile.s3Key.startsWith('print-queue/');
 
   let useCloudinary = isCldPrint;
+  let source = printFile;
   if (!isCldPrint && !isS3Print) {
     // Drive reference: check the referenced File record's provider
     const prisma = require('./database');
     const driveFile = await prisma.file.findUnique({
       where: { s3Key: printFile.s3Key },
-      select: { s3Bucket: true },
+      select: { s3Bucket: true, s3Location: true, deletedAt: true },
     });
+    if (!driveFile || driveFile.deletedAt) {
+      const { NotFoundError } = require('../middleware/errorHandler');
+      throw new NotFoundError('Drive file is no longer available');
+    }
+    source = { ...printFile, ...driveFile };
     useCloudinary = isCloudinaryRecord(driveFile);
   }
 
   if (useCloudinary) {
     return preview
-      ? servePreview(res, { ...printFile, s3Bucket: 'cloudinary' })
-      : serveDownload(res, { ...printFile, s3Bucket: 'cloudinary' }, printFile.fileName);
+      ? servePreview(res, { ...source, s3Bucket: 'cloudinary' })
+      : serveDownload(res, { ...source, s3Bucket: 'cloudinary' }, printFile.fileName);
   }
 
   // S3 print files or S3 Drive references
   const { s3, printS3, BUCKET, PRINT_BUCKET } = getS3();
   const { GetObjectCommand } = require('@aws-sdk/client-s3');
-  const bucket = printFile.isDriveRef ? BUCKET : PRINT_BUCKET;
+  const bucket = printFile.isDriveRef ? (source.s3Bucket || BUCKET) : PRINT_BUCKET;
   const client = printFile.isDriveRef ? s3 : printS3;
   const s3Item = await client.send(new GetObjectCommand({ Bucket: bucket, Key: printFile.s3Key }));
 
@@ -198,7 +243,9 @@ const servePrintFile = async (res, printFile, preview = false) => {
   );
   if (printFile.mimeType) res.setHeader('Content-Type', printFile.mimeType);
   res.setHeader('Content-Length', printFile.fileSize.toString());
-  return s3Item.Body.pipe(res);
+  res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+  res.setHeader('Cache-Control', 'private, no-store');
+  return pipeline(s3Item.Body, res);
 };
 
 /**
@@ -208,21 +255,23 @@ const deleteStoredFile = async (file) => {
   if (isCloudinaryRecord(file)) {
     return cloudinaryConfig.deleteFile(
       file.s3Key,
-      cloudinaryConfig.mimeToResourceType(file.mimeType)
+      cloudinaryConfig.mimeToResourceType(file.mimeType),
+      isPrivateCloudinaryKey(file.s3Key) ? 'authenticated' : 'upload'
     );
   }
   const { deleteFile: deleteS3File } = getS3();
-  return deleteS3File(file.s3Key);
+  return deleteS3File(file.s3Key, file.s3Bucket);
 };
 
 /**
  * Delete a print-queue file from whichever provider holds it.
  */
 const deletePrintStoredFile = async (printFile) => {
-  if (printFile.s3Key.startsWith('cld-print-queue/')) {
+  if (printFile.s3Key.startsWith('cld-print-queue/') || printFile.s3Key.startsWith(`${PRIVATE_PRINT}/`)) {
     return cloudinaryConfig.deleteFile(
       printFile.s3Key,
-      cloudinaryConfig.mimeToResourceType(printFile.mimeType)
+      cloudinaryConfig.mimeToResourceType(printFile.mimeType),
+      isPrivateCloudinaryKey(printFile.s3Key) ? 'authenticated' : 'upload'
     );
   }
   if (printFile.s3Key.startsWith('print-queue/')) {
@@ -241,6 +290,7 @@ module.exports = {
   isCloudinaryRecord,
   uploadFromPath,
   getDownloadUrlForFile,
+  copyStoredFile,
   serveDownload,
   servePreview,
   servePrintFile,

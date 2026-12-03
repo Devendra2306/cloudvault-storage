@@ -44,6 +44,10 @@ const uploadFile = (fileBuffer, options = {}) => {
       readable.push(null);
       readable.pipe(uploadStream);
     } else if (fileBuffer && typeof fileBuffer.pipe === 'function') {
+      fileBuffer.once('error', (error) => {
+        uploadStream.destroy();
+        reject(error);
+      });
       fileBuffer.pipe(uploadStream);
     } else {
       reject(new Error('uploadFile requires a Buffer or Readable stream'));
@@ -135,11 +139,12 @@ const getThumbnailUrl = (publicId, options = {}) => {
  * @param {string} publicId - The file's public_id
  * @param {string} resourceType - 'image', 'video', or 'raw' (default: 'auto')
  */
-const deleteFile = async (publicId, resourceType = 'image') => {
+const deleteFile = async (publicId, resourceType = 'image', type = 'upload') => {
   try {
     // Try the specified resource type first
     const result = await cloudinary.uploader.destroy(publicId, {
       resource_type: resourceType,
+      type,
       invalidate: true,
     });
     if (result.result === 'ok' || result.result === 'not found') {
@@ -147,9 +152,10 @@ const deleteFile = async (publicId, resourceType = 'image') => {
     }
     // If the resource type didn't match, try others
     const types = ['image', 'video', 'raw'].filter((t) => t !== resourceType);
-    for (const type of types) {
+    for (const otherResourceType of types) {
       const retry = await cloudinary.uploader.destroy(publicId, {
-        resource_type: type,
+        resource_type: otherResourceType,
+        type,
         invalidate: true,
       });
       if (retry.result === 'ok') return { success: true };

@@ -65,7 +65,7 @@ const printS3 = new S3Client({
  */
 const getSignedFileUrl = async (key, expiresInSeconds = 3600, options = {}) => {
   const command = new GetObjectCommand({
-    Bucket: BUCKET,
+    Bucket: options.bucket || BUCKET,
     Key: key,
     ...(options.responseContentType && { ResponseContentType: options.responseContentType }),
     ...(options.responseContentDisposition && {
@@ -78,17 +78,17 @@ const getSignedFileUrl = async (key, expiresInSeconds = 3600, options = {}) => {
 /**
  * Fetch S3 object for streaming to client
  */
-const getObjectStream = async (key) => {
-  const command = new GetObjectCommand({ Bucket: BUCKET, Key: key });
+const getObjectStream = async (key, bucket = BUCKET) => {
+  const command = new GetObjectCommand({ Bucket: bucket || BUCKET, Key: key });
   return s3.send(command);
 };
 
 /**
  * Delete a file from S3
  */
-const deleteFile = async (key) => {
+const deleteFile = async (key, bucket = BUCKET) => {
   try {
-    await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));
+    await s3.send(new DeleteObjectCommand({ Bucket: bucket || BUCKET, Key: key }));
     return { success: true };
   } catch (err) {
     if (err.name === 'NoSuchKey') {

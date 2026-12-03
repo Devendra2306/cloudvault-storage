@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.js?url';
 import { Worker, Viewer } from '@react-pdf-viewer/core';
 import { defaultLayoutPlugin } from '@react-pdf-viewer/default-layout';
 
@@ -10,8 +11,6 @@ export default function AdvancedPdfViewer({ url, onClose }) {
   // Memoize plugin instance to avoid recreation on every render
   const defaultLayoutPluginInstance = useMemo(() => defaultLayoutPlugin(), []);
 
-  // We use the worker hosted on unpkg that matches the installed pdfjs-dist version (3.4.120)
-  const workerUrl = "https://unpkg.com/pdfjs-dist@3.4.120/build/pdf.worker.min.js";
 
   const renderError = (error) => (
     <div style={{ padding: 32, textAlign: "center", color: "var(--text-muted)" }}>
@@ -51,6 +50,7 @@ export default function AdvancedPdfViewer({ url, onClose }) {
       <Worker workerUrl={workerUrl}>
         <Viewer
           fileUrl={url}
+          transformGetDocumentParams={(params) => ({ ...params, isEvalSupported: false })}
           plugins={[defaultLayoutPluginInstance]}
           theme="dark"
           renderError={renderError}

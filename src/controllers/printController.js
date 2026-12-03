@@ -1,10 +1,14 @@
 const prisma = require('../config/database');
 const { uploadFromPath, servePrintFile, deletePrintStoredFile } = require('../config/storage');
-const { v4: uuidv4 } = require('uuid');
-const path = require('path');
 const fs = require('fs');
 const sanitize = require('sanitize-filename');
-const crypto = require('crypto');
+const crypto = require('node:crypto');
+
+const hashDeleteToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+const createDeleteToken = () => crypto.randomBytes(32).toString('hex');
+const verifyDeleteToken = (token, hash) => typeof token === 'string' &&
+  /^[a-f0-9]{64}$/.test(token) && Boolean(hash) &&
+  crypto.timingSafeEqual(Buffer.from(hashDeleteToken(token), 'hex'), Buffer.from(hash, 'hex'));
 
 // Helper to generate an 8-character alphanumeric code
 const generateCode = async () => {
@@ -27,47 +31,42 @@ const uploadPrintJob = async (req, res, next) => {
     }
 
     const code = await generateCode();
+    const deleteToken = createDeleteToken();
     
     // Expires in 24 hours
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + 24);
 
+    const results = await Promise.allSettled(req.files.map(async (file) => {
+      const sanitizedName = sanitize(file.originalname) || 'file';
+      const uploaded = await uploadFromPath(file.path, {
+        originalName: sanitizedName,
+        mimeType: file.mimetype,
+        isPrint: true,
+      });
+      const stored = { s3Key: uploaded.key, s3Location: uploaded.location, mimeType: file.mimetype };
+      uploadedFiles.push(stored);
+      return { ...stored, fileName: sanitizedName, fileSize: file.size };
+    }));
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
+
     const printJob = await prisma.printJob.create({
       data: {
         code,
         expiresAt,
+        deleteTokenHash: hashDeleteToken(deleteToken),
+        files: { create: results.map((result) => result.value) },
       },
+      include: { files: true },
     });
-
-    const filePromises = req.files.map(async (file) => {
-      const sanitizedName = sanitize(file.originalname);
-
-      const uploaded = await uploadFromPath(file.path, {
-        originalName: sanitizedName,
-        mimeType: file.mimetype,
-        folder: 'print-queue',
-        isPrint: true,
-      });
-
-      uploadedFiles.push({ s3Key: uploaded.key, mimeType: file.mimetype });
-
-      return prisma.printFile.create({
-        data: {
-          jobId: printJob.id,
-          fileName: sanitizedName,
-          fileSize: file.size,
-          mimeType: file.mimetype,
-          s3Key: uploaded.key,
-        },
-      });
-    });
-
-    const savedFiles = await Promise.all(filePromises);
+    const savedFiles = printJob.files;
 
     res.status(201).json({
       success: true,
       data: {
         code: printJob.code,
+        deleteToken,
         expiresAt: printJob.expiresAt,
         files: savedFiles.map(f => ({
           id: f.id,
@@ -120,6 +119,7 @@ const createPrintJobFromDrive = async (req, res, next) => {
     }
 
     const code = await generateCode();
+    const deleteToken = createDeleteToken();
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + 24);
 
@@ -127,24 +127,26 @@ const createPrintJobFromDrive = async (req, res, next) => {
       data: {
         code,
         expiresAt,
+        deleteTokenHash: hashDeleteToken(deleteToken),
+        files: {
+          create: {
+            fileName: file.name,
+            fileSize: file.size,
+            mimeType: file.mimeType,
+            s3Key: file.s3Key,
+            isDriveRef: true,
+          },
+        },
       },
+      include: { files: true },
     });
-
-    const printFile = await prisma.printFile.create({
-      data: {
-        jobId: printJob.id,
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.mimeType,
-        s3Key: file.s3Key,
-        isDriveRef: true, // Mark as Drive reference so we don't delete the original
-      },
-    });
+    const [printFile] = printJob.files;
 
     res.status(201).json({
       success: true,
       data: {
         code: printJob.code,
+        deleteToken,
         expiresAt: printJob.expiresAt,
         files: [{
           id: printFile.id,
@@ -222,7 +224,7 @@ const downloadPrintJob = async (req, res, next) => {
       });
     }
 
-    return servePrintFile(res, printFile, preview === 'true');
+    return await servePrintFile(res, printFile, preview === 'true');
   } catch (error) {
     next(error);
   }
@@ -234,28 +236,22 @@ const deletePrintJob = async (req, res, next) => {
     const { code } = req.params;
     const { fileId } = req.query;
     
+    const printJob = await prisma.printJob.findUnique({ where: { code }, include: { files: true } });
+    if (!printJob) return res.status(404).json({ success: false, error: 'Code not found' });
+    if (!verifyDeleteToken(req.body?.deleteToken, printJob.deleteTokenHash)) {
+      return res.status(403).json({ success: false, error: 'Job deletion requires the uploader token' });
+    }
+
     if (fileId) {
-      const printFile = await prisma.printFile.findUnique({ where: { id: fileId }, include: { job: true } });
-      if (!printFile || printFile.job.code !== code) {
-        return res.status(404).json({ success: false, error: 'File not found' });
-      }
-      // Only delete from storage if it's NOT a Drive reference
-      if (!printFile.isDriveRef) {
-        await deletePrintStoredFile(printFile).catch(console.error);
-      }
+      const printFile = printJob.files.find((file) => file.id === fileId);
+      if (!printFile) return res.status(404).json({ success: false, error: 'File not found' });
+      if (!printFile.isDriveRef) await deletePrintStoredFile(printFile);
       await prisma.printFile.delete({ where: { id: fileId } });
       return res.json({ success: true, message: 'File deleted successfully' });
     }
 
-    // If no fileId, delete the whole job
-    const printJob = await prisma.printJob.findUnique({ where: { code }, include: { files: true } });
-    if (!printJob) return res.status(404).json({ success: false, error: 'Code not found' });
-
-    for (const f of printJob.files) {
-      // Only delete from storage if it's NOT a Drive reference
-      if (!f.isDriveRef) {
-        await deletePrintStoredFile(f).catch(console.error);
-      }
+    for (const file of printJob.files) {
+      if (!file.isDriveRef) await deletePrintStoredFile(file);
     }
     await prisma.printJob.delete({ where: { id: printJob.id } });
 

@@ -1,16 +1,14 @@
-# React + Vite
+# CloudVault Quick Print
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The kiosk accepts the eight-character code created by CloudVault Drive or by the kiosk uploader. A QR link pre-fills the code. Retrieve a job to preview or download its files. PDF and supported image files can be printed from the browser preview.
 
-Currently, two official plugins are available:
+Start the CloudVault API and run:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```sh
+npm ci
+npm run dev
+```
 
-## React Compiler
+The kiosk defaults to `http://localhost:3000/api/v1` on localhost. Set `VITE_API_URL` at build time if the API runs elsewhere.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Jobs expire after 24 hours. The uploader can delete a newly created job from its confirmation screen. The code shared with the kiosk grants retrieval access. Drive-created jobs reference the existing Drive file.

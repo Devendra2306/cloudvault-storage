@@ -167,7 +167,7 @@ export default function ProfileMenu({ account, onNavigate, onSignOut }) {
             <MenuItem icon={HardDrive} label="Storage" onClick={() => onNavigate("dashboard")} />
             <MenuItem icon={CreditCard} label="Billing" onClick={() => onNavigate("billing")} />
             {planName.toLowerCase() === "free" && (
-              <MenuItem icon={Sparkles} label="Upgrade Plan" onClick={() => onNavigate("billing")} accent />
+              <MenuItem icon={Sparkles} label="Paid plans" onClick={() => onNavigate("billing")} accent />
             )}
           </div>
 

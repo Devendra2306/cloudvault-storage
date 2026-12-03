@@ -1,5 +1,5 @@
 const prisma = require('../config/database');
-const { getDownloadUrlForFile, serveDownload, servePreview, deleteStoredFile } = require('../config/storage');
+const { getDownloadUrlForFile, serveDownload, servePreview, deleteStoredFile, copyStoredFile } = require('../config/storage');
 const { resolveMimeType } = require('../utils/mime');
 const { normalizeTags, parseTagsField } = require('../utils/tags');
 const { NotFoundError, ValidationError, ForbiddenError, QuotaExceededError } = require('../middleware/errorHandler');
@@ -17,20 +17,14 @@ const encodeFilename = (name) => {
   return `filename="${safe}"; filename*=UTF-8''${encodeURIComponent(name || 'download')}`;
 };
 
-const assertFileAccess = async (file, userId) => {
-  if (file.userId === userId || file.isPublic) return true;
-  const sharedFile = await prisma.fileShare.findFirst({
-    where: { fileId: file.id, sharedWith: userId, isActive: true },
-  });
-  return Boolean(sharedFile);
-};
+const { canAccessFile } = require('../services/fileAccess');
 
 /**
  * Upload a file
  */
 const uploadFile = async (req, res, next) => {
   try {
-    const { folderId, isPublic } = req.body;
+    const { folderId } = req.body;
     const userId = req.user.id;
     const file = req.file;
 
@@ -60,7 +54,11 @@ const uploadFile = async (req, res, next) => {
       }
     }
 
-    const resolvedMime = resolveMimeType(file.mimetype, file.originalname);
+    const resolvedMime = file.storageMime || resolveMimeType(file.mimetype, file.originalname);
+    const signedUrl = await getDownloadUrlForFile({
+      name: file.originalname, mimeType: resolvedMime, s3Key: file.key,
+      s3Bucket: file.bucket, s3Location: file.location,
+    });
 
     // Create file record and update storage in a single transaction
     const [newFile] = await prisma.$transaction([
@@ -75,7 +73,6 @@ const uploadFile = async (req, res, next) => {
           s3Key: file.key,
           s3Bucket: file.bucket,
           s3Location: file.location,
-          isPublic: isPublic === 'true' || isPublic === true,
         },
       }),
       prisma.user.update({
@@ -88,17 +85,6 @@ const uploadFile = async (req, res, next) => {
       }),
     ]);
 
-    // Generate file URL in parallel with fetching updated user
-    const [signedUrl, updatedUser] = await Promise.all([
-      getDownloadUrlForFile(newFile),
-      prisma.user.findUnique({ where: { id: userId } }),
-    ]);
-
-    if (!signedUrl) {
-      throw new Error('Failed to generate file URL for access');
-    }
-
-    // Send response immediately — don't wait for notifications
     res.status(201).json({
       success: true,
       data: {
@@ -117,7 +103,7 @@ const uploadFile = async (req, res, next) => {
     });
 
     // Fire-and-forget: notifications, activity log, cache invalidation
-    const account = formatAccountUser(updatedUser);
+    const account = formatAccountUser({ ...user, storageUsed: user.storageUsed + BigInt(file.size) });
     const bgTasks = [
       createNotification(userId, 'upload_complete', 'Upload complete', `"${file.originalname}" was uploaded successfully.`, { fileId: newFile.id }),
       logActivity(userId, 'file_uploaded', 'file', newFile.id, newFile.name, req),
@@ -142,7 +128,7 @@ const uploadFile = async (req, res, next) => {
     // Cleanup orphaned object if it was uploaded but DB failed
     if (req.file && req.file.key) {
       try {
-        await deleteStoredFile({ s3Key: req.file.key, s3Bucket: req.file.bucket, mimeType: req.file.mimetype });
+        await deleteStoredFile({ s3Key: req.file.key, s3Bucket: req.file.bucket, mimeType: req.file.storageMime || req.file.mimetype });
         console.log('Cleaned up orphaned file:', req.file.key);
       } catch (storageError) {
         console.error('Failed to cleanup orphaned file:', req.file.key, storageError);
@@ -312,20 +298,8 @@ const getFile = async (req, res, next) => {
       throw new NotFoundError('File not found');
     }
 
-    // Check permissions
-    if (file.userId !== userId && !file.isPublic) {
-      // Check if file is shared with user
-      const sharedFile = await prisma.fileShare.findFirst({
-        where: {
-          fileId: id,
-          sharedWith: userId,
-          isActive: true,
-        },
-      });
-
-      if (!sharedFile) {
-        throw new ForbiddenError('You do not have permission to access this file');
-      }
+    if (!(await canAccessFile(file, userId))) {
+      throw new ForbiddenError('You do not have permission to access this file');
     }
 
     // Fire-and-forget: update last accessed (non-blocking)
@@ -337,7 +311,7 @@ const getFile = async (req, res, next) => {
     res.json({
       success: true,
       data: {
-        ...file,
+        ...(file.userId === userId ? file : { id: file.id, name: file.name, mimeType: file.mimeType }),
         size: Number(file.size),
         folderName: file.folder?.name || null,
         folder: undefined,
@@ -358,7 +332,7 @@ const downloadFile = async (req, res, next) => {
 
     const file = await prisma.file.findUnique({ where: { id } });
     if (!file) throw new NotFoundError('File not found');
-    if (!(await assertFileAccess(file, userId))) {
+    if (!(await canAccessFile(file, userId, 'download'))) {
       throw new ForbiddenError('You do not have permission to download this file');
     }
 
@@ -372,7 +346,7 @@ const downloadFile = async (req, res, next) => {
     }
     Promise.all(bgTasks).catch((err) => console.error('Download analytics error:', err.message));
 
-    return serveDownload(res, file, file.name);
+    return await serveDownload(res, file, file.name);
   } catch (error) {
     next(error);
   }
@@ -388,7 +362,7 @@ const previewFile = async (req, res, next) => {
 
     const file = await prisma.file.findUnique({ where: { id } });
     if (!file) throw new NotFoundError('File not found');
-    if (!(await assertFileAccess(file, userId))) {
+    if (!(await canAccessFile(file, userId))) {
       throw new ForbiddenError('You do not have permission to preview this file');
     }
 
@@ -397,7 +371,7 @@ const previewFile = async (req, res, next) => {
       logActivity(userId, 'file_previewed', 'file', id, file.name, req),
     ]).catch((err) => console.error('Preview analytics error:', err.message));
 
-    return servePreview(res, file);
+    return await servePreview(res, file);
   } catch (error) {
     next(error);
   }
@@ -420,19 +394,8 @@ const getDownloadUrl = async (req, res, next) => {
       throw new NotFoundError('File not found');
     }
 
-    // Check permissions
-    if (file.userId !== userId && !file.isPublic) {
-      const sharedFile = await prisma.fileShare.findFirst({
-        where: {
-          fileId: id,
-          sharedWith: userId,
-          isActive: true,
-        },
-      });
-
-      if (!sharedFile) {
-        throw new ForbiddenError('You do not have permission to download this file');
-      }
+    if (file.userId !== userId) {
+      throw new ForbiddenError('Only the owner can create a direct download URL');
     }
 
     // Validate expiration
@@ -470,7 +433,7 @@ const getDownloadUrl = async (req, res, next) => {
 const updateFile = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { name, isPublic, isStarred, tags } = req.body;
+    const { name, isStarred, tags } = req.body;
     const userId = req.user.id;
 
     const file = await prisma.file.findUnique({
@@ -489,7 +452,6 @@ const updateFile = async (req, res, next) => {
       where: { id },
       data: {
         ...(name && { name }),
-        ...(isPublic !== undefined && { isPublic }),
         ...(isStarred !== undefined && { isStarred }),
         ...(tags !== undefined && { tags: normalizeTags(tags) }),
       },
@@ -628,44 +590,46 @@ const copyFile = async (req, res, next) => {
       }
     }
 
-    // Check storage quota
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { storageUsed: true, storageQuota: true },
-    });
-
-    if (user.storageUsed + originalFile.size > user.storageQuota) {
+    const user = await syncExpiredTrial(userId);
+    if (!user) throw new NotFoundError('User not found');
+    const storageQuota = getStorageQuotaBytes(user);
+    if (user.storageUsed + originalFile.size > storageQuota) {
       throw new QuotaExceededError('Storage quota exceeded');
     }
 
-    // Copy file in S3 (this would need to be implemented in S3 service)
-    // For now, we'll create a new record pointing to the same S3 object
-    // In production, you'd want to actually copy the S3 object
-
-    const copiedFile = await prisma.file.create({
-      data: {
-        userId,
-        folderId: targetFolderId || null,
-        name: newName || originalFile.name,
-        originalName: newName || originalFile.originalName,
-        mimeType: originalFile.mimeType,
-        size: originalFile.size,
-        s3Key: originalFile.s3Key, // In production, this should be a new key
-        s3Bucket: originalFile.s3Bucket,
-        s3Location: originalFile.s3Location,
-        isPublic: originalFile.isPublic,
-      },
-    });
-
-    // Update user storage used
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        storageUsed: {
-          increment: originalFile.size,
-        },
-      },
-    });
+    const storageCopy = await copyStoredFile(originalFile);
+    let copiedFile;
+    try {
+      copiedFile = await prisma.$transaction(async (tx) => {
+        // Serialize quota updates for copies by checking available space in the write.
+        const quota = await tx.user.updateMany({
+          where: {
+            id: userId,
+            plan: user.plan,
+            trialEndsAt: user.trialEndsAt,
+            extraStorageBytes: user.extraStorageBytes,
+            storageUsed: { lte: storageQuota - originalFile.size },
+          },
+          data: { storageUsed: { increment: originalFile.size } },
+        });
+        if (!quota.count) throw new QuotaExceededError('Storage quota exceeded');
+        return tx.file.create({
+          data: {
+            userId,
+            folderId: targetFolderId || null,
+            name: newName || originalFile.name,
+            originalName: newName || originalFile.originalName,
+            mimeType: originalFile.mimeType,
+            size: originalFile.size,
+            ...storageCopy,
+          },
+        });
+      });
+    } catch (error) {
+      await deleteStoredFile({ ...storageCopy, mimeType: originalFile.mimeType })
+        .catch((cleanupError) => console.error('File copy cleanup failed:', cleanupError.message));
+      throw error;
+    }
     // Fire-and-forget
     Promise.all([
       logActivity(userId, 'file_copied', 'file', copiedFile.id, copiedFile.name, req),
@@ -675,7 +639,7 @@ const copyFile = async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      data: copiedFile,
+      data: { ...copiedFile, size: Number(copiedFile.size) },
     });
   } catch (error) {
     next(error);

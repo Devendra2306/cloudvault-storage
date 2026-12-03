@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { API } from "../lib/constants.js";
-import { GLOBAL_STYLES } from "../styles/globalStyles.js";
 
 export default function VerifyEmailPage({ email, token, onVerified, onBack }) {
   const [emailValue, setEmailValue] = useState(email || "");
@@ -61,7 +60,6 @@ export default function VerifyEmailPage({ email, token, onVerified, onBack }) {
 
   return (
     <div className="auth-screen">
-      <style>{GLOBAL_STYLES}</style>
       <div className="auth-card">
         <div style={{ width: 44, height: 44, borderRadius: 12, background: "var(--gradient)", marginBottom: 18 }} />
         <h1 style={{ color: "var(--text)", fontSize: 26, fontWeight: 800, marginBottom: 8 }}>

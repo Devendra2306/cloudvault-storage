@@ -119,7 +119,7 @@ export default function CloudVaultAssistant({ elevated = false }) {
   const showSuggestions = messages.length <= 2 && !isLoading;
 
   return (
-    <div className={`cva-widget-container${elevated ? ' cva-widget-container--elevated' : ''}`}>
+    <div className={`cva-widget-container${isOpen ? ' cva-widget-container--open' : ''}${elevated ? ' cva-widget-container--elevated' : ''}`}>
       <AnimatePresence mode="wait">
         {isOpen ? (
           <motion.div

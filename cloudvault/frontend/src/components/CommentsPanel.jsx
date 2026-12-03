@@ -1,8 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import ConfirmDialog from './ConfirmDialog.jsx';
+import { useAccount } from '../context/AccountContext.jsx';
 import { apiFetch } from '../lib/api';
 import { timeAgo } from '../lib/fileTypes';
 
 export default function CommentsPanel({ file, token }) {
+  const { account } = useAccount();
+  const [pendingDelete, setPendingDelete] = useState(null);
   const [comments, setComments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [content, setContent] = useState('');
@@ -12,7 +16,7 @@ export default function CommentsPanel({ file, token }) {
   const fetchComments = async () => {
     try {
       const res = await apiFetch(`/comments/${file.id}`, {}, token);
-      setComments(res.data || []);
+      setComments(res || []);
     } catch (err) {
       setError('Failed to load comments');
     } finally {
@@ -35,7 +39,7 @@ export default function CommentsPanel({ file, token }) {
         body: JSON.stringify({ content })
       }, token);
       
-      setComments([res.data, ...comments]);
+      setComments((previous) => [res, ...previous]);
       setContent('');
     } catch (err) {
       setError('Failed to post comment');
@@ -45,19 +49,27 @@ export default function CommentsPanel({ file, token }) {
   };
 
   const handleDelete = async (commentId) => {
-    if (!window.confirm('Delete this comment?')) return;
+    setPendingDelete(null);
     try {
       await apiFetch(`/comments/${commentId}`, { method: 'DELETE' }, token);
       setComments(comments.filter(c => c.id !== commentId));
     } catch (err) {
-      alert('Failed to delete comment');
+      setError('Could not delete the comment. Try again.');
     }
   };
 
-  const currentUserId = localStorage.getItem('cv_userId') || sessionStorage.getItem('cv_userId'); // We might need a better way to check ownership, but let's assume if it doesn't match it will just throw 403.
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', width: 320, borderLeft: '1px solid var(--border)', background: 'var(--bg-card)' }}>
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete comment?"
+          message="The comment will be permanently deleted."
+          danger
+          onConfirm={() => handleDelete(pendingDelete)}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
       <div style={{ padding: '16px', borderBottom: '1px solid var(--border)' }}>
         <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Comments</h3>
       </div>
@@ -82,12 +94,13 @@ export default function CommentsPanel({ file, token }) {
                   <p style={{ fontSize: 13, marginTop: 4, marginBottom: 4, lineHeight: 1.4, wordBreak: 'break-word' }}>
                     {comment.content}
                   </p>
-                  <button 
-                    onClick={() => handleDelete(comment.id)} 
+                  {(comment.userId === account?.id || file.userId === account?.id) && <button
+                    type="button"
+                    onClick={() => setPendingDelete(comment.id)}
                     style={{ background: 'none', border: 'none', color: 'var(--danger)', fontSize: 11, cursor: 'pointer', padding: 0, opacity: 0.7 }}
                   >
                     Delete
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))}

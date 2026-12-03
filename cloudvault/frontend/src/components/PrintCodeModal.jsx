@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-export default function PrintCodeModal({ code, expiresAt, fileName, onClose }) {
+export default function PrintCodeModal({ code, expiresAt, fileName, onDelete, onClose }) {
   const [copied, setCopied] = useState(false);
   const expiry = new Date(expiresAt);
   const hoursLeft = Math.max(0, Math.round((expiry - Date.now()) / 3600000));
@@ -79,13 +79,14 @@ export default function PrintCodeModal({ code, expiresAt, fileName, onClose }) {
         </p>
 
         {/* The Big Code */}
-        <div
+        <button
+          type="button"
           onClick={copyCode}
-          title="Click to copy"
+          aria-label="Copy print code"
           style={{
-            fontSize: 48,
+            fontSize: "clamp(22px, 6vw, 36px)",
             fontWeight: 900,
-            letterSpacing: 12,
+            letterSpacing: "0.15em",
             color: 'var(--text)',
             background: 'var(--bg-card)',
             border: `2px solid ${copied ? 'var(--accent-blue, #3b82f6)' : 'var(--border)'}`,
@@ -99,7 +100,7 @@ export default function PrintCodeModal({ code, expiresAt, fileName, onClose }) {
           }}
         >
           {code}
-        </div>
+        </button>
 
         <p style={{ fontSize: 12, color: copied ? 'var(--accent-blue, #3b82f6)' : 'var(--text-muted)', margin: '0 0 8px', fontWeight: copied ? 700 : 500 }}>
           {copied ? '✓ Copied code to clipboard!' : `Click code to copy • Expires in ~${hoursLeft}h`}
@@ -111,6 +112,7 @@ export default function PrintCodeModal({ code, expiresAt, fileName, onClose }) {
           </p>
         )}
 
+        <button type="button" className="btn-secondary" onClick={onDelete}>Delete print job</button>
         <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
           <a
             href={printUrl}

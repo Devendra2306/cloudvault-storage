@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { BRAND } from "../lib/constants.js";
 import { apiFetch } from "../lib/api.js";
-import { GLOBAL_STYLES } from "../styles/globalStyles.js";
 import { isFirebaseConfigured, getFirebaseProviderStatus, signInWithProvider } from "../firebase.js";
 import Turnstile from "./Turnstile.jsx";
 
@@ -477,7 +476,6 @@ export default function AuthScreen({ onAuth, onBack, onNeedsVerification, initia
       background: '#050505',
       overflow: 'hidden'
     }}>
-      <style>{GLOBAL_STYLES}</style>
       <style>{`
         :root {
           --cv-bg-card: rgba(20, 20, 20, 0.6);

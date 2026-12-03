@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('node:crypto');
 const prisma = require('../config/database');
 const { deleteCache } = require('../config/redis');
 const { sendVerificationEmail } = require('../config/email');
@@ -149,27 +149,6 @@ const deleteAccount = async (req, res, next) => {
   }
 };
 
-const toggleTwoFactor = async (req, res, next) => {
-  try {
-    const { enabled } = req.body;
-    const user = await prisma.user.update({
-      where: { id: req.user.id },
-      data: { twoFactorEnabled: Boolean(enabled) },
-    });
-    await logActivity(req.user.id, enabled ? '2fa_enabled' : '2fa_disabled', 'security', req.user.id, null, req);
-    await deleteCache(`user_profile_${req.user.id}`);
-    res.json({
-      success: true,
-      data: { twoFactorEnabled: user.twoFactorEnabled },
-      message: enabled
-        ? 'Two-factor authentication enabled. Full TOTP setup ships in the next release.'
-        : 'Two-factor authentication disabled',
-    });
-  } catch (e) {
-    next(e);
-  }
-};
-
 module.exports = {
   getAccount,
   listSessions,
@@ -179,5 +158,4 @@ module.exports = {
   getActivityFeed,
   resendVerification,
   deleteAccount,
-  toggleTwoFactor,
 };

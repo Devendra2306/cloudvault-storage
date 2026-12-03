@@ -1,3 +1,4 @@
+const { getStorageQuotaBytes } = require('../services/userAccount');
 const prisma = require('../config/database');
 const { getCache, setCache } = require('../config/redis');
 
@@ -11,7 +12,8 @@ const getDashboard = async (req, res, next) => {
     const cacheKey = `dashboard_${userId}`;
     const cachedData = await getCache(cacheKey);
     if (cachedData) {
-      return res.json({ success: true, data: cachedData });
+      const { sharedWithMe, ...data } = cachedData;
+      return res.json({ success: true, data });
     }
 
     // Execute all queries in parallel
@@ -19,7 +21,6 @@ const getDashboard = async (req, res, next) => {
       user,
       recentFiles,
       starredFiles,
-      sharedWithMe,
       sharedByMe,
       totalFiles,
       totalFolders,
@@ -29,7 +30,7 @@ const getDashboard = async (req, res, next) => {
       // Get storage info
       prisma.user.findUnique({
         where: { id: userId },
-        select: { storageUsed: true, storageQuota: true },
+        select: { storageUsed: true, plan: true, trialEndsAt: true, extraStorageBytes: true },
       }),
       // Get recent files
       prisma.file.findMany({
@@ -44,19 +45,6 @@ const getDashboard = async (req, res, next) => {
         orderBy: { updatedAt: 'desc' },
         take: 10,
         include: { folder: { select: { id: true, name: true } } },
-      }),
-      // Get files shared with user
-      prisma.fileShare.findMany({
-        where: { sharedWith: userId, isActive: true },
-        orderBy: { createdAt: 'desc' },
-        take: 10,
-        include: {
-          file: {
-            include: {
-              user: { select: { id: true, fullName: true, avatarUrl: true } },
-            },
-          },
-        },
       }),
       // Get files shared by user
       prisma.fileShare.findMany({
@@ -73,7 +61,7 @@ const getDashboard = async (req, res, next) => {
     ]);
 
     const storageUsed = Number(user?.storageUsed || 0);
-    const storageQuota = Number(user?.storageQuota || 26843545600);
+    const storageQuota = Number(getStorageQuotaBytes(user));
     const storagePercentage = storageQuota > 0 ? (storageUsed / storageQuota) * 100 : 0;
 
     const dataPayload = {
@@ -93,15 +81,6 @@ const getDashboard = async (req, res, next) => {
         size: Number(file.size),
         folderName: file.folder?.name || null,
         folder: undefined,
-      })),
-      sharedWithMe: sharedWithMe.map((share) => ({
-        file: {
-          ...share.file,
-          size: Number(share.file.size),
-          sharedBy: share.file.user,
-        },
-        permission: share.permission,
-        createdAt: share.createdAt,
       })),
       sharedByMe: sharedByMe.map((share) => ({
         file: {

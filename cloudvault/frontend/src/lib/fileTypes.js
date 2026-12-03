@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { Archive, File, FileText, Film, Image, LayoutGrid, Music } from "lucide-react";
+
 export const fmt = (bytes) => {
   const b = Number(bytes);
   if (!b || isNaN(b) || b <= 0) return "0 B";
@@ -19,19 +22,14 @@ export const timeAgo = (iso) => {
 };
 
 export const fileIcon = (mime = "") => {
-  if (mime.startsWith("image/")) return "🖼️";
-  if (mime === "application/pdf") return "📄";
-  if (mime.startsWith("video/")) return "🎬";
-  if (mime.startsWith("audio/")) return "🎵";
-  if (mime.includes("zip") || mime.includes("archive")) return "🗜️";
-  if (
-    mime.includes("text") ||
-    mime.includes("document") ||
-    mime.includes("sheet") ||
-    mime.includes("presentation")
-  )
-    return "📝";
-  return "📁";
+  const type = mime || "";
+  let icon = File;
+  if (type.startsWith("image/")) icon = Image;
+  else if (type.startsWith("video/")) icon = Film;
+  else if (type.startsWith("audio/")) icon = Music;
+  else if (/zip|archive|rar|tar/.test(type)) icon = Archive;
+  else if (/pdf|text|document|sheet|presentation/.test(type)) icon = FileText;
+  return createElement(icon, { size: "0.8em", "aria-hidden": true });
 };
 
 const PREVIEW_PREFIXES = ["image/", "video/", "audio/"];
@@ -59,12 +57,12 @@ export const previewKind = (mime = "") => {
 };
 
 export const FILE_FILTERS = [
-  { key: "all", label: "All", icon: "📋", test: () => true },
-  { key: "images", label: "Images", icon: "🖼️", test: (m) => m.startsWith("image/") },
+  { key: "all", label: "All", icon: LayoutGrid, test: () => true },
+  { key: "images", label: "Images", icon: Image, test: (m) => m.startsWith("image/") },
   {
     key: "documents",
     label: "Docs",
-    icon: "📄",
+    icon: FileText,
     test: (m) =>
       m.includes("pdf") ||
       m.includes("text") ||
@@ -72,12 +70,12 @@ export const FILE_FILTERS = [
       m.includes("sheet") ||
       m.includes("presentation"),
   },
-  { key: "videos", label: "Videos", icon: "🎬", test: (m) => m.startsWith("video/") },
-  { key: "audio", label: "Audio", icon: "🎵", test: (m) => m.startsWith("audio/") },
+  { key: "videos", label: "Videos", icon: Film, test: (m) => m.startsWith("video/") },
+  { key: "audio", label: "Audio", icon: Music, test: (m) => m.startsWith("audio/") },
   {
     key: "archives",
     label: "Archives",
-    icon: "🗜️",
+    icon: Archive,
     test: (m) =>
       m.includes("zip") || m.includes("archive") || m.includes("tar") || m.includes("rar"),
   },

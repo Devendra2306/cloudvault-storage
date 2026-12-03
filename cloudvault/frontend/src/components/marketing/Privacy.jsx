@@ -35,7 +35,7 @@ export default function Privacy() {
 
         <h2 style={{ fontSize: '24px', marginBottom: '16px', color: 'var(--text)' }}>4. Data Security</h2>
         <p style={{ fontSize: '16px', lineHeight: '1.8', marginBottom: '32px', color: 'var(--text-secondary)' }}>
-          We implement modern security practices including AES-256 encryption at rest, TLS 1.3 encryption in transit, and short-lived signed URLs to ensure your files remain secure and inaccessible to unauthorized parties.
+          CloudVault checks account and share permissions before serving files through its API.
         </p>
 
         <h2 style={{ fontSize: '24px', marginBottom: '16px', color: 'var(--text)' }}>5. Data Retention</h2>

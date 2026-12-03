@@ -1,10 +1,11 @@
 const multer = require('multer');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('node:crypto');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const sanitize = require('sanitize-filename');
 const { uploadFromPath, deleteStoredFile } = require('../config/storage');
+const { resolveMimeType } = require('../utils/mime');
 const { QuotaExceededError, ValidationError } = require('./errorHandler');
 
 // Lower max upload size to 500MB to prevent server OOM/Disk exhaustion
@@ -69,11 +70,11 @@ const checkQuota = async (req, res, next) => {
 
     // Upload each file to active provider (Cloudinary when STORAGE_PROVIDER=cloudinary, S3 when STORAGE_PROVIDER=s3)
     for (const file of files) {
+      file.storageMime = resolveMimeType(file.mimetype, file.originalname);
       const uploaded = await uploadFromPath(file.path, {
         userId: req.user.id,
         originalName: file.originalname,
-        mimeType: file.mimetype,
-        folder: 'uploads',
+        mimeType: file.storageMime,
       });
 
       file.key = uploaded.key;
@@ -87,7 +88,7 @@ const checkQuota = async (req, res, next) => {
     const files = req.file ? [req.file] : (req.files || []);
     for (const f of files) {
       if (f.key) {
-        deleteStoredFile({ s3Key: f.key, s3Bucket: f.bucket, mimeType: f.mimetype }).catch(console.error);
+        deleteStoredFile({ s3Key: f.key, s3Bucket: f.bucket, mimeType: f.storageMime }).catch(console.error);
       }
     }
     next(error);

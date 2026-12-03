@@ -1,10 +1,42 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Download, Printer, Trash2, FileText, ChevronDown, ChevronUp } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, Download, Printer, FileText, ChevronDown, ChevronUp } from 'lucide-react';
 import { printApi } from '../lib/api';
 
+function PrintPreview({ code, file }) {
+  const [url, setUrl] = useState(null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl;
+    printApi.getPreview(code, file.id).then((blob) => {
+      if (!active) return;
+      objectUrl = URL.createObjectURL(blob);
+      setUrl(objectUrl);
+    }).catch(() => {
+      if (active) setError(true);
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [code, file.id]);
+
+  if (error) return <p role="alert">Preview could not be loaded. Download the file to print it.</p>;
+  if (!url) return <p role="status">Loading preview?</p>;
+  return (
+    <>
+      {file.mimeType === 'application/pdf' ? (
+        <iframe src={url} title={file.fileName} style={{ width: '100%', height: '85%', border: 0 }} />
+      ) : (
+        <img src={url} alt={file.fileName} style={{ width: '100%', height: '85%', objectFit: 'contain' }} />
+      )}
+      <a href={url} target="_blank" rel="noopener noreferrer">Open preview to print</a>
+    </>
+  );
+}
+
 const PrintActions = ({ job, onBack }) => {
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [error, setError] = useState('');
   const [expandedFileId, setExpandedFileId] = useState(job.files[0]?.id || null);
 
   const formatSize = (bytes) => {
@@ -13,33 +45,6 @@ const PrintActions = ({ job, onBack }) => {
     const sizes = ['B', 'KB', 'MB', 'GB'];
     const i = Math.floor(Math.log(bytes) / Math.log(k));
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
-
-  const handlePrint = (file) => {
-    const isPdf = file.mimeType === 'application/pdf';
-    const isImage = file.mimeType?.startsWith('image/');
-    
-    if (isPdf || isImage) {
-      const printWindow = window.open(`${printApi.getPreviewUrl(job.code)}&fileId=${file.id}`, '_blank');
-      printWindow.onload = () => {
-        printWindow.print();
-      };
-    } else {
-      window.open(`${printApi.getDownloadUrl(job.code)}?fileId=${file.id}`, '_blank');
-    }
-  };
-
-  const handleDeleteJob = async () => {
-    if (!window.confirm('Delete all files in this job immediately?')) return;
-    
-    setIsDeleting(true);
-    try {
-      await printApi.deletePrintJob(job.code);
-      onBack();
-    } catch (err) {
-      setError('Failed to delete job');
-      setIsDeleting(false);
-    }
   };
 
   return (
@@ -56,12 +61,10 @@ const PrintActions = ({ job, onBack }) => {
         </div>
       </div>
 
-      {error && <div className="alert alert-error mb-4">{error}</div>}
-
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         {job.files.map((file) => {
           const isPdf = file.mimeType === 'application/pdf';
-          const isImage = file.mimeType?.startsWith('image/');
+          const isImage = /^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(file.mimeType);
           const canPreview = isPdf || isImage;
           const isExpanded = expandedFileId === file.id;
 
@@ -93,11 +96,7 @@ const PrintActions = ({ job, onBack }) => {
                 <div style={{ padding: '1rem', borderTop: '1px solid var(--border)' }}>
                   {canPreview ? (
                     <div className="preview-container" style={{ height: '40vh', marginBottom: '1rem' }}>
-                      <iframe 
-                        src={`${printApi.getPreviewUrl(job.code)}?fileId=${file.id}`} 
-                        title={file.fileName}
-                        style={{ width: '100%', height: '100%', border: 'none', backgroundColor: 'white' }}
-                      />
+                      <PrintPreview code={job.code} file={file} />
                     </div>
                   ) : (
                     <div className="preview-container" style={{ height: '20vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '1rem', marginBottom: '1rem' }}>
@@ -107,10 +106,10 @@ const PrintActions = ({ job, onBack }) => {
                   )}
                   
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                    <button onClick={() => handlePrint(file)} className="btn btn-primary">
-                      <Printer size={16} /> Print
-                    </button>
-                    <a href={`${printApi.getDownloadUrl(job.code)}?fileId=${file.id}`} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ textDecoration: 'none' }}>
+                    {canPreview && (
+                      <span><Printer size={16} /> Use your browser?s print menu in the preview.</span>
+                    )}
+                    <a href={printApi.getDownloadUrl(job.code, file.id)} className="btn btn-secondary" style={{ textDecoration: 'none' }}>
                       <Download size={16} /> Download
                     </a>
                   </div>
@@ -121,15 +120,6 @@ const PrintActions = ({ job, onBack }) => {
         })}
       </div>
 
-      <button 
-        onClick={handleDeleteJob} 
-        disabled={isDeleting}
-        className="btn btn-danger mt-6"
-        style={{ width: '100%' }}
-      >
-        <Trash2 size={20} />
-        {isDeleting ? 'Deleting All...' : 'Delete All Now'}
-      </button>
     </div>
   );
 };

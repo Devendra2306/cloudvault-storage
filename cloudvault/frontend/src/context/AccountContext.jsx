@@ -21,9 +21,13 @@ export function AccountProvider({ token, children }) {
   }, [token]);
 
   const refreshNotifications = useCallback(async () => {
-    // Notification polling disabled - endpoint not ready
-    return;
-  }, []);
+    if (!token) return;
+    const data = await apiFetch("/notifications", {}, token).catch(() => null);
+    if (data) {
+      setNotifications(data.notifications);
+      setUnreadCount(data.unreadCount);
+    }
+  }, [token]);
 
   const refreshAll = useCallback(async () => {
     setLoading(true);
@@ -34,11 +38,14 @@ export function AccountProvider({ token, children }) {
   // Initial data loading when token changes
   useEffect(() => {
     refreshAll();
-  }, [token]);
+    if (!token) return;
+    const timer = window.setInterval(refreshNotifications, 60_000);
+    return () => window.clearInterval(timer);
+  }, [refreshAll, refreshNotifications, token]);
 
   const markAllRead = async () => {
-    // Notification feature disabled
-    return;
+    await apiFetch("/notifications/read-all", { method: "POST" }, token);
+    await refreshNotifications();
   };
 
   return (

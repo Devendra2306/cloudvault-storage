@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ConfirmDialog from "../components/ConfirmDialog.jsx";
 
 const THEMES = [
   { id: "dark", label: "Dark Professional" },
@@ -14,6 +15,7 @@ export default function SettingsPage({ account, api, token, onBack, onUpdated, n
   const [newPassword, setNewPassword] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const saveProfile = async () => {
     setSaving(true);
@@ -70,7 +72,7 @@ export default function SettingsPage({ account, api, token, onBack, onUpdated, n
   };
 
   const deleteAccount = async () => {
-    if (!window.confirm("This will deactivate your account. Continue?")) return;
+    setConfirmDelete(false);
     try {
       await api("/account", {
         method: "DELETE",
@@ -95,6 +97,16 @@ export default function SettingsPage({ account, api, token, onBack, onUpdated, n
 
   return (
     <div style={{ maxWidth: 640, margin: "0 auto", animation: "fade-in 0.4s ease-out" }}>
+      {confirmDelete && (
+        <ConfirmDialog
+          title="Deactivate account?"
+          message="This signs you out and deactivates your CloudVault account."
+          danger
+          confirmLabel="Deactivate account"
+          onConfirm={deleteAccount}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      )}
       <button type="button" onClick={onBack} style={backBtn}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
         Back to Dashboard
@@ -153,7 +165,7 @@ export default function SettingsPage({ account, api, token, onBack, onUpdated, n
         {account?.authProvider === "email" && (
           <Field label="Confirm Password" value={deletePassword} onChange={setDeletePassword} type="password" />
         )}
-        <button type="button" onClick={deleteAccount} style={dangerBtn}>Delete Account</button>
+        <button type="button" onClick={() => setConfirmDelete(true)} style={dangerBtn}>Delete Account</button>
       </section>
     </div>
   );

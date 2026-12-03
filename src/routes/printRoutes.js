@@ -13,7 +13,7 @@ const printLimiter = rateLimit({
 
 const os = require('os');
 const path = require('path');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('node:crypto');
 
 // Configure multer for disk storage (prevent OOM)
 const upload = multer({
@@ -43,6 +43,14 @@ router.post('/from-drive', authenticate, printController.createPrintJobFromDrive
  * @desc    Get print job details by code
  * @access  Public
  */
+router.param('code', (req, res, next, code) => {
+  if (!/^[a-f0-9]{8}$/i.test(code)) {
+    return res.status(400).json({ success: false, error: 'Enter an 8-character print code' });
+  }
+  req.params.code = code.toUpperCase();
+  next();
+});
+
 router.get('/:code', printController.getPrintJob);
 
 /**
@@ -65,7 +73,7 @@ router.get('/:code/preview', (req, res, next) => {
 /**
  * @route   DELETE /api/v1/print/:code
  * @desc    Delete the print job
- * @access  Public
+ * @access  Requires the uploader deletion token
  */
 router.delete('/:code', printController.deletePrintJob);
 

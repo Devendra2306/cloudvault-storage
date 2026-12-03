@@ -1,9 +1,23 @@
 import React, { useState } from 'react';
+import { printApi } from '../lib/api';
 import { QRCodeSVG } from 'qrcode.react';
 import { Copy, Share2, Check, ArrowLeft } from 'lucide-react';
 
 const CodeDisplay = ({ job, onBack }) => {
   const [copied, setCopied] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+  const deleteJob = async () => {
+    setDeleting(true);
+    try {
+      await printApi.deletePrintJob(job.code, job.deleteToken);
+      onBack();
+    } catch {
+      setError('Could not delete the print job. Try again.');
+      setDeleting(false);
+    }
+  };
+
   const codeArray = job.code.split('');
   const printUrl = `${window.location.origin}?code=${job.code}`;
 
@@ -63,6 +77,12 @@ const CodeDisplay = ({ job, onBack }) => {
         </button>
       </div>
 
+      {job.deleteToken && (
+        <button type="button" className="btn btn-danger mt-4" onClick={deleteJob} disabled={deleting}>
+          {deleting ? 'Deleting?' : 'Delete print job'}
+        </button>
+      )}
+      {error && <p role="alert">{error}</p>}
       <div className="mt-8 pt-6 border-t" style={{ borderTop: '1px solid var(--border)', marginTop: '2rem', paddingTop: '1.5rem' }}>
         <p className="hint mb-4">Go to the xerox room and enter this code to print.</p>
         <div className="qr-code" style={{ display: 'inline-block', padding: '1rem', background: 'white', borderRadius: '0.5rem' }}>

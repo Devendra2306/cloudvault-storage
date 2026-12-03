@@ -4,6 +4,8 @@ const shareController = require('../controllers/shareController');
 const { authenticate, optionalAuthenticate } = require('../middleware/auth');
 const { validate, schemas } = require('../middleware/validation');
 
+router.get('/shares/received', authenticate, shareController.listReceivedShares);
+
 /**
  * @route   POST /api/v1/files/:id/share
  * @desc    Create a share link for file
@@ -45,16 +47,16 @@ router.post('/share/:token', optionalAuthenticate, shareController.accessSharedF
  * @desc    Download shared file (public endpoint - streams from S3)
  * @access  Public
  */
-router.get('/share/:token/download', shareController.downloadSharedFile);
-router.post('/share/:token/download', shareController.downloadSharedFile);
+router.get('/share/:token/download', optionalAuthenticate, shareController.downloadSharedFile);
+router.post('/share/:token/download', optionalAuthenticate, shareController.downloadSharedFile);
 
 /**
  * @route   GET & POST /api/v1/share/:token/preview
  * @desc    Preview/stream shared file inline (public endpoint)
  * @access  Public
  */
-router.get('/share/:token/preview', shareController.previewSharedFile);
-router.post('/share/:token/preview', shareController.previewSharedFile);
+router.get('/share/:token/preview', optionalAuthenticate, shareController.previewSharedFile);
+router.post('/share/:token/preview', optionalAuthenticate, shareController.previewSharedFile);
 
 /**
  * @route   POST /api/v1/folders/:id/share

@@ -1,8 +1,10 @@
 import { useState, useRef, useEffect } from "react";
+import { Bell } from "lucide-react";
 import { timeAgo } from "../lib/fileTypes.js";
 
 export default function NotificationBell({ notifications, unreadCount, onMarkAllRead }) {
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
   const ref = useRef(null);
 
   useEffect(() => {
@@ -28,9 +30,10 @@ export default function NotificationBell({ notifications, unreadCount, onMarkAll
           fontSize: 18,
           position: "relative",
         }}
-        title="Notifications"
+        aria-label="Notifications"
+        aria-expanded={open}
       >
-        🔔
+        <Bell size={18} aria-hidden="true" />
         {unreadCount > 0 && (
           <span
             style={{
@@ -61,7 +64,7 @@ export default function NotificationBell({ notifications, unreadCount, onMarkAll
             position: "absolute",
             right: 0,
             top: "calc(100% + 8px)",
-            width: 320,
+            width: "min(320px, calc(100vw - 32px))",
             maxHeight: 400,
             overflow: "auto",
             background: "var(--bg-primary)",
@@ -82,11 +85,19 @@ export default function NotificationBell({ notifications, unreadCount, onMarkAll
           >
             <span style={{ fontWeight: 700, fontSize: 14 }}>Notifications</span>
             {unreadCount > 0 && (
-              <button type="button" onClick={onMarkAllRead} style={linkBtn}>
+              <button type="button" onClick={async () => {
+                setError("");
+                try {
+                  await onMarkAllRead();
+                } catch {
+                  setError("Could not mark notifications as read. Try again.");
+                }
+              }} style={linkBtn}>
                 Mark all read
               </button>
             )}
           </div>
+          {error && <p role="alert">{error}</p>}
           {notifications.length === 0 ? (
             <p style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>Nothing new</p>
           ) : (

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import ConfirmDialog from "./ConfirmDialog.jsx";
+import { useState, useCallback, useEffect } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { Copy, Check, X, Mail, Globe, Lock, Clock, Eye, Download, Edit3, Link, Smartphone, Share2 } from "lucide-react";
 
@@ -94,7 +95,7 @@ function PermissionPicker({ value, onChange }) {
   );
 }
 
-export default function ShareModal({ file, onShare, onCancel }) {
+export default function ShareModal({ file, onShare, onCancel, api, notify }) {
   const [shareType, setShareType] = useState("link");
   const [permission, setPermission] = useState("view");
   const [email, setEmail] = useState("");
@@ -105,6 +106,34 @@ export default function ShareModal({ file, onShare, onCancel }) {
   const [resultUrl, setResultUrl] = useState("");
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState("link");
+  const [shares, setShares] = useState([]);
+  const [shareLoadError, setShareLoadError] = useState(false);
+  const [pendingRevoke, setPendingRevoke] = useState(null);
+
+  const loadShares = useCallback(async () => {
+    try {
+      const data = await api(`/files/${file.id}/shares`);
+      setShares(data.shares);
+      setShareLoadError(false);
+    } catch {
+      setShareLoadError(true);
+    }
+  }, [api, file.id]);
+
+  useEffect(() => { loadShares(); }, [loadShares]);
+
+  const revoke = async () => {
+    const share = pendingRevoke;
+    setPendingRevoke(null);
+    try {
+      await api(`/files/${file.id}/shares/${share.id}`, { method: "DELETE" });
+      if (resultUrl && share.shareUrl === resultUrl) setResultUrl("");
+      notify("Share revoked", "success");
+      await loadShares();
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
 
   const submit = async () => {
     setLoading(true);
@@ -115,18 +144,19 @@ export default function ShareModal({ file, onShare, onCancel }) {
         ...(password && { password }),
         ...(expiresAt && { expiresAt: new Date(expiresAt).toISOString() }),
         ...(maxViews && { maxViews: Number(maxViews) }),
-        ...(shareType === "email" && { recipientEmail: email, email }),
+        ...(shareType !== "link" && { sharedWithEmail: email }),
       };
       const data = await onShare(payload);
       const url = data?.shareUrl || data?.data?.shareUrl;
       if (url) {
         setResultUrl(url);
+        await loadShares();
       } else {
-        alert("Server did not return a share link.");
+        notify("The server did not return a share link.", "error");
       }
     } catch (err) {
       console.error(err);
-      alert(err.message || "Failed to create share link");
+      notify(err.message || "Failed to create share link", "error");
     } finally {
       setLoading(false);
     }
@@ -134,27 +164,23 @@ export default function ShareModal({ file, onShare, onCancel }) {
 
   const copyLink = async () => {
     if (!resultUrl) return;
-    await navigator.clipboard?.writeText(resultUrl);
+    try { await navigator.clipboard.writeText(resultUrl); }
+    catch { notify("Could not copy the link.", "error"); return; }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const shareToSocial = (platform) => {
-    if (!resultUrl) return;
-    const text = encodeURIComponent(`Check out this file on CloudVault: ${file.name}`);
-    const url = encodeURIComponent(resultUrl);
-    
-    const links = {
-      twitter: `https://twitter.com/intent/tweet?text=${text}&url=${url}`,
-      whatsapp: `https://wa.me/?text=${text}%20${url}`,
-      linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${url}`,
-      email: `mailto:?subject=${encodeURIComponent(`Shared File: ${file.name}`)}&body=${text}%0A${url}`
-    };
-
-    window.open(links[platform], '_blank');
-  };
-
   return (
+    <>
+    {pendingRevoke && (
+      <ConfirmDialog
+        title="Revoke share?"
+        message="Recipients will lose access through this share."
+        confirmLabel="Revoke share"
+        onConfirm={revoke}
+        onCancel={() => setPendingRevoke(null)}
+      />
+    )}
     <div className="modal-backdrop" onClick={onCancel}>
       <div onClick={(e) => e.stopPropagation()} className="modal-card" style={{ padding: 0, maxWidth: 540 }}>
         
@@ -230,12 +256,13 @@ export default function ShareModal({ file, onShare, onCancel }) {
                   <div style={{ display: "flex", background: "var(--surface-raised)", border: "1px solid var(--border)", borderRadius: 12, padding: 4 }}>
                     <button onClick={() => setShareType("link")} style={{ flex: 1, padding: "10px", borderRadius: 8, background: shareType === "link" ? "var(--bg-card)" : "transparent", color: shareType === "link" ? "var(--text)" : "var(--text-muted)", border: "none", fontWeight: 600, cursor: "pointer", boxShadow: shareType === "link" ? "0 2px 8px rgba(0,0,0,0.08)" : "none", transition: "var(--transition)" }}>Link</button>
                     <button onClick={() => setShareType("email")} style={{ flex: 1, padding: "10px", borderRadius: 8, background: shareType === "email" ? "var(--bg-card)" : "transparent", color: shareType === "email" ? "var(--text)" : "var(--text-muted)", border: "none", fontWeight: 600, cursor: "pointer", boxShadow: shareType === "email" ? "0 2px 8px rgba(0,0,0,0.08)" : "none", transition: "var(--transition)" }}>Email</button>
+                    <button onClick={() => setShareType("user")} style={{ flex: 1, padding: "10px", borderRadius: 8, background: shareType === "user" ? "var(--bg-card)" : "transparent", color: shareType === "user" ? "var(--text)" : "var(--text-muted)", border: "none", fontWeight: 600, cursor: "pointer", boxShadow: shareType === "user" ? "0 2px 8px rgba(0,0,0,0.08)" : "none", transition: "var(--transition)" }}>Account</button>
                   </div>
                 </div>
                 <PermissionPicker value={permission} onChange={setPermission} />
               </div>
 
-              {shareType === "email" && (
+              {shareType !== "link" && (
                 <div style={{ animation: "fadeIn 0.2s ease" }}>
                   <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 8 }}>Recipient Email</label>
                   <div style={{ position: "relative" }}>
@@ -270,7 +297,7 @@ export default function ShareModal({ file, onShare, onCancel }) {
 
               <button 
                 onClick={submit} 
-                disabled={loading || (shareType === "email" && !email)}
+                disabled={loading || (shareType !== "link" && !email)}
                 className="btn-primary"
                 style={{ width: "100%", padding: 16, fontSize: 16 }}
               >
@@ -281,7 +308,20 @@ export default function ShareModal({ file, onShare, onCancel }) {
           )}
 
         </div>
+        {(shares.some((share) => share.isActive) || shareLoadError) && (
+          <section style={{ borderTop: "1px solid var(--border)", padding: 20 }}>
+            <h3 style={{ margin: "0 0 12px", fontSize: 15 }}>Manage access</h3>
+            {shareLoadError && <button type="button" className="btn-secondary" onClick={loadShares}>Retry loading shares</button>}
+            {shares.filter((share) => share.isActive).map((share) => (
+              <div key={share.id} style={{ display: "flex", gap: 12, alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                <span style={{ overflowWrap: "anywhere" }}>{share.sharedWithEmail || "Share link"} ? {share.permission}</span>
+                <button type="button" className="btn-secondary" onClick={() => setPendingRevoke(share)}>Revoke</button>
+              </div>
+            ))}
+          </section>
+        )}
       </div>
     </div>
+    </>
   );
 }

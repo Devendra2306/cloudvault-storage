@@ -21,8 +21,6 @@ export default function Security() {
 
         <h2 style={{ fontSize: '24px', marginBottom: '16px', color: 'var(--text)' }}>Cloud Storage Architecture</h2>
         <ul style={{ fontSize: '16px', lineHeight: '1.8', color: 'var(--text-secondary)', marginBottom: '32px', paddingLeft: '24px' }}>
-          <li><strong>Data Encryption in Transit:</strong> All communication between your browser and CloudVault servers occurs over HTTPS using TLS 1.3, ensuring your files cannot be intercepted while uploading or downloading.</li>
-          <li><strong>Data Encryption at Rest:</strong> Files stored on our backend infrastructure are encrypted at rest using industry-standard AES-256 encryption.</li>
           <li><strong>Pre-Signed URLs:</strong> File downloads and previews are served via short-lived, pre-signed cryptographic URLs that expire automatically, preventing unauthorized hotlinking or unauthorized sharing.</li>
         </ul>
 

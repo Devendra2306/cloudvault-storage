@@ -1,3 +1,4 @@
+const { PLANS } = require('../config/plans');
 const { verifyAccessToken } = require('../config/jwt');
 const prisma = require('../config/database');
 const { getCache, setCache } = require('../config/redis');
@@ -62,14 +63,14 @@ const authenticate = async (req, res, next) => {
           const userForCache = {
             ...user,
             storageUsed: toSafeBigIntString(user.storageUsed, '0'),
-            storageQuota: toSafeBigIntString(user.storageQuota, '26843545600'),
+            storageQuota: toSafeBigIntString(user.storageQuota, String(PLANS.free.storageBytes)),
           };
           await setCache(cacheKey, userForCache, 60);
         }
       } else {
         // Convert strings back to BigInt safely
         user.storageUsed = toSafeBigInt(user.storageUsed, 0n);
-        user.storageQuota = toSafeBigInt(user.storageQuota, 26843545600n);
+        user.storageQuota = toSafeBigInt(user.storageQuota, BigInt(PLANS.free.storageBytes));
       }
 
       if (!user) {
@@ -146,13 +147,13 @@ const optionalAuthenticate = async (req, res, next) => {
           const userForCache = {
             ...user,
             storageUsed: toSafeBigIntString(user.storageUsed, '0'),
-            storageQuota: toSafeBigIntString(user.storageQuota, '26843545600'),
+            storageQuota: toSafeBigIntString(user.storageQuota, String(PLANS.free.storageBytes)),
           };
           await setCache(cacheKey, userForCache, 60);
         }
       } else {
         user.storageUsed = toSafeBigInt(user.storageUsed, 0n);
-        user.storageQuota = toSafeBigInt(user.storageQuota, 26843545600n);
+        user.storageQuota = toSafeBigInt(user.storageQuota, BigInt(PLANS.free.storageBytes));
       }
 
       if (user && user.isActive) {
